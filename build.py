@@ -89,6 +89,21 @@ def market_now():
     return rows, ranks, max((v[2] for v in rows.values() if v[2]), default=pd_max)
 
 
+def changes_now():
+    """종목별 오늘 등락률(%) {코드: (날짜, 등락률)} — 장중·장 마감 시세(quote_live)가 일별 종가보다 새로우면 그것. 지수는 index_daily"""
+    d = dash.read_db('dashboard.db')
+    pd_max = d.execute('SELECT max(date) m FROM price_daily').fetchone()['m']
+    out = {r['code']: (r['date'], r['change_pct']) for r in d.execute('SELECT code, date, change_pct FROM price_daily WHERE date=?', (pd_max,))}
+    for r in d.execute('SELECT code, date, change_pct FROM quote_live'):
+        if r['date'] and r['date'] >= pd_max and r['change_pct'] is not None:
+            out[r['code']] = (r['date'], r['change_pct'])
+    im = d.execute("SELECT max(date) m FROM index_daily WHERE code IN ('KOSPI','KOSDAQ')").fetchone()['m']
+    idx = {r['code']: {'d': r['date'], 'ch': r['change_pct'], 'close': r['close']}
+           for r in d.execute("SELECT * FROM index_daily WHERE date=? AND code IN ('KOSPI','KOSDAQ')", (im,))}
+    d.close()
+    return out, idx
+
+
 def name_codes():
     """이름 → 종목코드 (범스보드 일별 시세의 최근 날짜). KIND 회사코드 + '0' 이 안 맞는 외국 기업(예: 테라뷰) 대비"""
     d = dash.read_db('dashboard.db')
@@ -488,6 +503,10 @@ def main():
     con = db.connect()
     now, ranks, asof = market_now()
     listed = build_listed(con, now, ranks, asof)
+    chg, idx_chg = changes_now()
+    for x in listed:                         # 오늘 등락률(%) — 텔레그램 마감 알림·화면 장중 덧입히기(util.js 가 ch 를 바꾼다)
+        cd, cp = chg.get(x['c'], (None, None))
+        x['ch'], x['chd'] = (round(cp, 2) if cp is not None else None), cd
     # 3단계 붙이기
     snap = load(con, 'etf', 'latest')
     rc = race.race(listed, now, upto_days=30, extra=[RACE_CHECK['c']])
@@ -532,7 +551,7 @@ def main():
         'special_rank': SPECIAL_RANK,
         'listed': listed, 'pipeline': pipeline, 'calendar': calendar, 'changes': build_changes(con),
         'sectors': build_sectors(listed), 'unlocks': unlocks, 'target': tstat, 'race_check': race_check, 'etf_asof': (snap or {}).get('asof'),
-        'index_ref': race.index_ref(),
+        'index_ref': race.index_ref(), 'index_chg': idx_chg,
         'stats': {'n': len(listed), 'ret_med': med([x['ret'] for x in listed]), 'fret_med': med([x['fret'] for x in listed]),
                   'up': sum(1 for x in listed if x['ret'] is not None and x['ret'] > 0),
                   'below_band': sum(1 for x in listed if x['bpos'] == '하단 미만'),

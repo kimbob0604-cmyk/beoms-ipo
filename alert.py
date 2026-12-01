@@ -9,6 +9,7 @@
 설정: 이 폴더 .env 의 IPO_TG_TOKEN · IPO_TG_CHAT (둘 다 있어야 보낸다. IPO_TG_ENABLED=0 이면 끔). 값은 사용자가 넣는다.
 보내는 것
 - 아침 브리프(하루 한 번, 첫 회차): 오늘 수요예측·청약·납입·상장, 내일 상장(D-1 — 공모 시총·경쟁률·확약·유통·목표), 3영업일 안 큰 해제(5억↑ 또는 1%↑)
+- 장 마감(평일 15:40 뒤 첫 회차, 보통 18:30): 최근 1년 상장 종목 전부의 오늘 등락률 — 상장 30거래일 안 먼저, 나머지는 등락률 순 (IPO_TG_DAILY=0 이면 끔)
 - 그때그때: 증권신고서 제출·철회, 발행조건 확정(수요예측 결과 — 밴드 아래면 표시), 공모가 확정, 예심 승인·미승인·철회,
   지수 특례 문턱 근접(15거래일 안, 순위가 문턱의 1.3배 안) · 충족
 같은 알림은 한 번만(db alert_sent). 처음 실행 때 이미 있던 것은 보내지 않고 '보낸 것'으로만 적는다(한꺼번에 쏟아지지 않게).
@@ -198,6 +199,34 @@ def pipe_card(x, head: str) -> str:
     return '\n'.join(lines)
 
 
+def close_card(data, today: date) -> str:
+    """장 마감: 종목별 오늘 등락률 · 시총 · 공모가 대비"""
+    t = today.isoformat()
+    xs = [x for x in data['listed'] if x.get('chd') == t and x.get('ch') is not None]
+    if len(xs) < max(5, len(data['listed']) // 2):          # 오늘 시세가 아직 없다(휴장·수집 전)
+        return ''
+    pc = lambda v, b=5: (f"<b>{v:+.1f}%</b>" if abs(v) >= b else f"{v:+.1f}%")   # noqa: E731
+    up = sum(1 for x in xs if x['ch'] > 0)
+    dn = sum(1 for x in xs if x['ch'] < 0)
+    chs = sorted(x['ch'] for x in xs)
+    medv = chs[len(chs) // 2] if len(chs) % 2 else (chs[len(chs) // 2 - 1] + chs[len(chs) // 2]) / 2
+    ix = data.get('index_chg') or {}
+    idx = ' · '.join(f"{n} {ix[k]['ch']:+.2f}%" for k, n in (('KOSPI', '코스피'), ('KOSDAQ', '코스닥')) if (ix.get(k) or {}).get('d') == t)
+    line = lambda x: (f"{pc(x['ch'])} {E(x['n'])} {eok(x.get('mc'))}"                                  # noqa: E731
+                      + (f" · 공모가 {pct(x['ret'])}" if x.get('ret') is not None else ''))
+    new = sorted([x for x in xs if (x.get('td') or 999) <= 30], key=lambda x: x['ld'], reverse=True)
+    rest = sorted([x for x in xs if (x.get('td') or 999) > 30], key=lambda x: -x['ch'])
+    lines = [f"<b>[IPO] {today.month}/{today.day} 마감 — 최근 1년 상장 {len(xs)}종목</b>",
+             (f"{idx} · " if idx else '') + f"상승 {up} · 하락 {dn} · 중앙 {medv:+.1f}%"]
+    if new:
+        lines.append('\n<b>상장 30거래일 안</b>')
+        lines += [line(x) + f" <i>{x['td']}일째</i>" for x in new]
+    lines.append('\n<b>나머지 — 등락률 순</b>')
+    lines += [line(x) for x in rest]
+    lines.append(f'\n<a href="{SITE}listed.html">범스 IPO 상장 1년</a> · 굵게 = ±5% 넘게')
+    return '\n'.join(lines)
+
+
 def listed_card(x) -> str:
     """상장 D-1 — 공모 시총·경쟁률·확약·유통·목표 (파이프라인 '상장 대기' 행이든 상장 1년 행이든)"""
     cap = x.get('omc') or x.get('mc_fixed')
@@ -258,6 +287,12 @@ def events(con, data, now: datetime):
         if len(lines) > 1:
             lines.append(f'\n<a href="{SITE}">범스 IPO</a>')
             out.append((f'brief|{t}', '\n'.join(lines)))
+
+    # 1-2) 장 마감 등락률 (평일 15:40 뒤 첫 회차)
+    if today.weekday() < 5 and now.hour * 60 + now.minute >= 15 * 60 + 40 and setting('IPO_TG_DAILY') != '0':
+        card = close_card(data, today)
+        if card:
+            out.append((f'close|{today.isoformat()}', card))
 
     # 2) 새로 본 것 (seen) — 'base' 는 처음 모은 날의 것이라 뺀다
     since = (today - timedelta(days=3)).isoformat()

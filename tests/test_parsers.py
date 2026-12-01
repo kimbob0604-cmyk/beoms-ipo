@@ -299,6 +299,19 @@ class StatsAlertTest(unittest.TestCase):
         self.assertIn('기관 120:1', t)
         self.assertNotIn('<i></i>', t)
 
+    def test_close_card(self):
+        from datetime import date
+        L = [{'n': f'종목{i}', 'ld': '2026-11-0{}'.format(i % 9 + 1), 'td': 10 if i < 2 else 100, 'ch': c, 'chd': '2026-12-01', 'mc': 500.0, 'ret': -0.3}
+             for i, c in enumerate([3.0, -6.2, 12.5, -1.0, 0.4, 7.1])]
+        data = {'listed': L, 'index_chg': {'KOSDAQ': {'d': '2026-12-01', 'ch': -0.66}}}
+        t = alert.close_card(data, date(2026, 12, 1))
+        self.assertIn('6종목', t)
+        self.assertIn('코스닥 -0.66%', t)
+        self.assertIn('<b>-6.2%</b> 종목1', t)                     # ±5% 넘으면 굵게
+        rest = t.split('나머지')[1]
+        self.assertLess(rest.index('+12.5%'), rest.index('+7.1%'))  # 나머지는 등락률 순
+        self.assertEqual(alert.close_card({'listed': [{**x, 'chd': '2026-11-28'} for x in L]}, date(2026, 12, 1)), '')   # 오늘 시세 없으면 안 보냄
+
 
 if __name__ == '__main__':
     unittest.main()
