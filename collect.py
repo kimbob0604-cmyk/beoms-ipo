@@ -226,6 +226,8 @@ def collect_dart(con):
                 'float': g['float'] or (got.get('fix') or {}).get('float'),
                 'peers': g['peers'] or (got.get('fix') or {}).get('peers'), 'calc': g['calc'], 'est': g['est'], 'ladder': g['ladder'],
                 'major': g.get('major') or (got.get('fix') or {}).get('major'),
+                'holders': g.get('holders') or (got.get('fix') or {}).get('holders'),     # 주주별 보유·매각제한(2026-12-03)
+                'issues': g.get('issues') or (got.get('fix') or {}).get('issues'),        # 증자 내역 → 평단
                 'result': result, 'result_rcept': pick['res']['rcept_no'] if pick['res'] else None,
                 'versions': versions, 'estk': ek[-1] if ek else None}
         con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('filing', cc, json.dumps(data, ensure_ascii=False),
@@ -380,6 +382,8 @@ def collect_hist(con):
                 'float': g['float'] or (got.get('fix') or {}).get('float'),
                 'peers': g['peers'] or (got.get('fix') or {}).get('peers'), 'calc': g['calc'], 'est': g['est'], 'ladder': g['ladder'],
                 'major': g.get('major') or (got.get('fix') or {}).get('major'),
+                'holders': g.get('holders') or (got.get('fix') or {}).get('holders'),     # 주주별 보유·매각제한(2026-12-03)
+                'issues': g.get('issues') or (got.get('fix') or {}).get('issues'),        # 증자 내역 → 평단
                 'result': result, 'result_rcept': res[-1]['rcept_no'] if res else None, 'versions': [], 'estk': None}
         con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('filing', cc, json.dumps(data, ensure_ascii=False),
                                                                            datetime.now().isoformat(timespec='seconds')))

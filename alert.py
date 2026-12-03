@@ -8,7 +8,9 @@
 
 설정: 이 폴더 .env 의 IPO_TG_TOKEN · IPO_TG_CHAT (둘 다 있어야 보낸다. IPO_TG_ENABLED=0 이면 끔). 값은 사용자가 넣는다.
 보내는 것
-- 아침 브리프(하루 한 번, 첫 회차): 오늘 수요예측·청약·납입·상장, 내일 상장(D-1 — 공모 시총·경쟁률·확약·유통·목표), 3영업일 안 큰 해제(5억↑ 또는 1%↑)
+- 아침 브리프(하루 한 번, 첫 회차): 오늘 수요예측·청약·납입·상장, 내일 상장(D-1 — 공모 시총·경쟁률·확약·유통·목표)
+- 보호예수·확약 해제 D-7·D-1(2026-12-03 사용자 요청): 풀리는 주식·상장 주식 대비·지금 주가로 금액·20일 평균 거래대금의 몇 배·주요 주주(평단·지금 몇 배).
+  5억↑ 또는 상장 주식 1%↑ 만. D-7 = 7일 뒤, D-1 = 다음 영업일. 그날 첫 회차에 한 통
 - 장 마감(평일 15:40 뒤 첫 회차, 보통 18:30): 최근 1년 상장 종목 전부의 오늘 등락률 — 상장 30거래일 안 먼저, 나머지는 등락률 순 (IPO_TG_DAILY=0 이면 끔)
 - 그때그때: 증권신고서 제출·철회, 발행조건 확정(수요예측 결과 — 밴드 아래면 표시), 공모가 확정, 예심 승인·미승인·철회,
   지수 특례 문턱 근접(15거래일 안, 순위가 문턱의 1.3배 안) · 충족
@@ -227,6 +229,35 @@ def close_card(data, today: date) -> str:
     return '\n'.join(lines)
 
 
+DOW = '월화수목금토일'
+
+
+def unlock_card(evs, data, head: str) -> str:
+    """해제 알림 한 통 — 같은 날 같은 종목은 한 묶음(상장 N개월 + 기관 확약)"""
+    listed = {x['c']: x for x in data['listed']}
+    by = {}
+    for u in evs:
+        by.setdefault((u['d'], u['c']), []).append(u)
+    lines = [head]
+    for (d, c), us in sorted(by.items(), key=lambda kv: (kv[0][0], -sum(u.get('val') or 0 for u in kv[1]))):
+        x = listed.get(c) or {}
+        sh = sum(u['sh'] for u in us)
+        val = sum(u.get('val') or 0 for u in us)
+        pctv = sum(u.get('pct') or 0 for u in us)
+        tv = x.get('tv20')
+        dt = date.fromisoformat(d)
+        lines.append(f"\n<b>{E(us[0]['n'])}</b> · {dt.month}/{dt.day}({DOW[dt.weekday()]}) · {E(' + '.join(u['k'] for u in us))}")
+        lines.append(f"풀리는 주식 <b>{sh:,.0f}주</b> (상장 주식의 {pctv * 100:.1f}%) · 지금 주가로 <b>{eok(val)}</b>"
+                     + (f"\n20일 평균 거래대금 {eok(tv)}의 <b>{val / tv:.1f}배</b>" if tv else '')
+                     + (f" · 지금 시총 {eok(x.get('mc'))} · 공모가 {pct(x['ret'])}" if x.get('ret') is not None else ''))
+        who = [w for u in us for w in (u.get('who') or [])]
+        if who:
+            lines.append('주요: ' + ' · '.join(f"{E(w['n'])} {w['sh']:,.0f}주" + (f"(평단 {w['avg']:,.0f}원 · 지금 {w['mult']:.1f}배)" if w.get('avg') and w.get('mult') else '')
+                                              for w in sorted(who, key=lambda w: -w['sh'])[:4]))
+    lines.append(f'\n<a href="{SITE}flow.html">범스 IPO 수급·편입</a>')
+    return '\n'.join(lines)
+
+
 def listed_card(x) -> str:
     """상장 D-1 — 공모 시총·경쟁률·확약·유통·목표 (파이프라인 '상장 대기' 행이든 상장 1년 행이든)"""
     cap = x.get('omc') or x.get('mc_fixed')
@@ -261,11 +292,10 @@ def events(con, data, now: datetime):
 
     # 1) 아침 브리프 (12시 전 회차, 평일 하루 한 번)
     if now.hour < 12 and today.weekday() < 5:
-        t, t1, t3 = today.isoformat(), next_bday(today).isoformat(), next_bday(today, 3).isoformat()
+        t, t1 = today.isoformat(), next_bday(today).isoformat()
         cal = data['calendar']
         todays = [e for e in cal if e['d'] == t and e['k'] in ('수요예측', '청약', '납입', '상장')]
         tomorrow = [e for e in cal if e['d'] == t1 and e['k'] == '상장']
-        unl = [u for u in data.get('unlocks') or [] if t <= u['d'] <= t3 and ((u.get('val') or 0) >= 5 or (u.get('pct') or 0) >= 0.01)]
         lines = [f"<b>[IPO] {today.month}/{today.day} 아침</b>"]
         if todays:
             lines.append('\n<b>오늘</b>')
@@ -279,14 +309,20 @@ def events(con, data, now: datetime):
             for e in tomorrow:
                 x = listed.get(e['n']) or pipe.get(e['n'])
                 lines.append(listed_card(x) if x else f"• {E(e['n'])} · 공모 {e.get('price') or 0:,.0f}원")
-        if unl:
-            lines.append('\n<b>보호예수·확약 해제 (3영업일 안 · 5억↑ 또는 1%↑)</b>')
-            for u in sorted(unl, key=lambda u: (u['d'], -(u.get('val') or 0))):
-                lines.append(f"• {md(u['d'])} {E(u['n'])} {E(u['k'])} <b>{eok(u.get('val'))}</b> · 상장 주식 {u['pct'] * 100:.1f}%"
-                             + (f" · 20일 평균 거래대금 {u['days']:.1f}일치" if u.get('days') is not None else ''))
         if len(lines) > 1:
             lines.append(f'\n<a href="{SITE}">범스 IPO</a>')
             out.append((f'brief|{t}', '\n'.join(lines)))
+
+    # 1-1) 보호예수·확약 해제 D-7·D-1 (평일 그날 첫 회차)
+    if today.weekday() < 5:
+        big = [u for u in data.get('unlocks') or [] if (u.get('val') or 0) >= 5 or (u.get('pct') or 0) >= 0.01]
+        d1, d7 = next_bday(today).isoformat(), (today + timedelta(days=7)).isoformat()
+        e1 = [u for u in big if u['d'] == d1]
+        e7 = [u for u in big if u['d'] == d7]
+        if e1:
+            out.append((f'unlock|d1|{d1}', unlock_card(e1, data, f"<b>[IPO] 보호예수 해제 D-1</b> — 다음 영업일({md(d1)}) 풀림 {len({u['c'] for u in e1})}종목")))
+        if e7:
+            out.append((f'unlock|d7|{d7}', unlock_card(e7, data, f"<b>[IPO] 보호예수 해제 D-7</b> — 일주일 뒤({md(d7)}) 풀림 {len({u['c'] for u in e7})}종목")))
 
     # 1-2) 장 마감 등락률 (평일 15:40 뒤 첫 회차)
     if today.weekday() < 5 and now.hour * 60 + now.minute >= 15 * 60 + 40 and setting('IPO_TG_DAILY') != '0':

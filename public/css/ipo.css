@@ -83,3 +83,9 @@
 .ipo-sc circle { opacity: .65; } .ipo-sc circle.up { fill: var(--up); } .ipo-sc circle.down { fill: var(--down); }
 @media (max-width: 1000px) { .ipo-grid2 { grid-template-columns: minmax(0, 1fr); } }
 #sgroups td:last-child { white-space: normal; min-width: 160px; line-height: 1.45; }
+/* 주주별 물량 (2026-12-03) */
+.ipo-hold td { vertical-align: middle; } .ipo-hold td:nth-child(4) { width: 42%; min-width: 180px; }
+.ipo-trk { display: flex; gap: 2px; height: 14px; } .ipo-trk i { display: block; height: 100%; border-radius: 3px; min-width: 2px; }
+.ipo-trk i.past { opacity: .3; }
+.tbl tr.ipo-warn td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+.ipo-leg span { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; } .ipo-leg span i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }

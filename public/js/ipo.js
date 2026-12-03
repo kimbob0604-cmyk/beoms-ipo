@@ -119,6 +119,8 @@
         ${d.opt && d.opt.sh > 0 ? `<p class="ipo-note">잠재 주식(주식매수선택권·신주인수권): ${shK(d.opt.sh)} — 상장 주식의 ${(d.opt.pct * 100).toFixed(1)}%</p>` : ''}
         ${d.lock_total ? `<p class="ipo-note">기관 배정 ${shK(d.lock_total)} 중 확약 ${shK((d.lock || []).reduce((a, r) => a + r.sh, 0))}. 신고서 사다리의 상장일 유통 가능에는 기관 배정분이 다 들어 있어, 확약 물량은 해제일 전까지 실제로는 묶여 있다.</p>` : ''}`);
     }
+    // 주주별 물량 (2026-12-03): 보유·평단·지금 주가 대비·풀리는 순서
+    if (d.holders && d.holders.rows.length) out.push(holdersHtml(d.holders, x.p, today));
     // 자금 용도
     if (s.funds) out.push(`<h4>자금 용도 <small>신고서 요약(estkRs) · 억원</small></h4><div class="ipo-eq">${s.funds.map(f => `${U.esc(f.k)} <b>${U.eok(f.v)}</b>`).join(' · ')}</div>`);
     // 정정 이력
@@ -134,6 +136,28 @@
     }
     out.push(`<p class="ipo-note">원문: ${dlink(d.full_rcept, '신고서·투자설명서 전문')}${d.result_rcept ? ` · ${dlink(d.result_rcept, '증권발행실적보고서')}` : ''}</p>`);
     return out.join('');
+  }
+
+  // ---------- 주주별 물량 ----------
+  const TRC = m => (m <= 0 ? '#cfe1fb' : m <= 1 ? '#7fb2f2' : m <= 2 ? '#4a8fe8' : m <= 3 ? '#2563c9' : m <= 6 ? '#1b4a99' : '#5b6575');
+  const dday = (d, today) => Math.round((Date.parse(d) - Date.parse(today)) / 864e5);
+  function holdersHtml(h, price, today) {
+    const max = Math.max(...h.rows.map(r => r.post));
+    const bar = r => `<div class="ipo-trk">${r.tr.map(t => `<i style="width:${(t.sh / max * 100).toFixed(2)}%;background:${TRC(t.m)}" class="${t.d && t.d <= today ? 'past' : ''}"
+      title="${U.esc(t.lab)} · ${t.d || ''} · ${Math.round(t.sh).toLocaleString('ko-KR')}주${t.d && t.d > today ? ` · D-${dday(t.d, today)}` : ''}"></i>`).join('')}</div>`;
+    const row = r => `<tr class="${r.ok ? '' : 'ipo-warn'}"><td><b>${U.esc(r.n)}</b><br><small>${U.esc([r.rel, r.g].filter(Boolean).join(' · '))}</small></td>
+      <td class="num">${r.avg ? `${won(r.avg)} <small>${U.esc(r.avg_src)}</small>` : '<span class="muted">미공시</span>'}</td>
+      <td class="num">${r.avg && price ? `<b>${(price / r.avg).toFixed(1)}배</b>` : '<span class="muted">–</span>'}</td>
+      <td>${bar(r)}</td><td class="num">${Math.round(r.post).toLocaleString('ko-KR')}<br><small>${r.pct != null ? `${(r.pct * 100).toFixed(1)}%` : ''}</small></td></tr>`;
+    const head = '<tr><th>주주</th><th class="num">평단</th><th class="num">지금 주가 대비</th><th>풀리는 순서</th><th class="num">보유</th></tr>';
+    const top = h.rows.slice(0, 20), rest = h.rows.slice(20);
+    const legend = [['상장일', 0], ['1개월', 1], ['2개월', 2], ['3개월', 3], ['6개월', 6], ['1년 이상', 12]].map(([l, m]) => `<span><i style="background:${TRC(m)}"></i>${l}</span>`).join('');
+    const rounds = (h.rounds || []).map(r => `${U.esc(r.d)} ${U.esc(r.kind)} <b>${won(r.adj)}</b>${r.price && Math.abs(r.price - r.adj) > 1 ? ` <small>(당시 ${won(r.price)})</small>` : ''}${r.who ? ` <small>${U.esc(r.who.slice(0, 60))}</small>` : ''}`).join('<br>');
+    return `<h4>주주별 물량 <small>신고서 '주주별 매각제한' 표 · ${h.n}명 · 막대 길이 = 보유, 칸 = 풀리는 시점(지난 것은 흐리게) · 평단은 증자 내역에 이름이 나온 ${h.n_avg}명만(무상증자·분할 반영 발행가) · 지금 주가 ${won(price)}</small></h4>
+      <div class="tbl-wrap"><table class="tbl ipo-hold" data-nosort><thead>${head}</thead><tbody>${top.map(row).join('')}</tbody></table></div>
+      ${rest.length ? `<details><summary class="muted small">나머지 ${rest.length}명</summary><div class="tbl-wrap"><table class="tbl ipo-hold" data-nosort><tbody>${rest.map(row).join('')}</tbody></table></div></details>` : ''}
+      <p class="ipo-note ipo-leg">${legend}${h.ok < h.n ? ` · <span class="down">붉은 줄 = 보유와 풀리는 물량 합이 안 맞음(${h.n - h.ok}명, 원문 확인)</span>` : ''}</p>
+      ${rounds ? `<details><summary class="muted small">증자 내역 — 지금 주식 기준 발행가(평단 계산에 쓴 값)</summary><div class="ipo-eq">${rounds}</div></details>` : ''}`;
   }
 
   // ---------- 3단계: 수급·편입 ----------
@@ -169,12 +193,16 @@
 
   function renderUnlock() {
     const today = data.today;
-    const rows = data.unlocks.map(u => `<tr class="${u.d < today ? 'muted' : ''}" data-c="${u.c}"><td class="num">${U.dateLabel(u.d)}</td><td class="name-cell">${nameOf(u)}</td>
+    const who = u => (u.who || []).slice(0, 2).map(w => `${U.esc(w.n.length > 14 ? w.n.slice(0, 14) + '…' : w.n)} ${shK(w.sh)}${w.mult ? ` <b>${w.mult.toFixed(1)}배</b>` : ''}`).join('<br>');
+    const dl = u => { const n = dday(u.d, today); return n < 0 ? '<span class="muted">지남</span>' : n === 0 ? '<b class="down">오늘</b>' : n <= 7 ? `<b class="down">D-${n}</b>` : `D-${n}`; };
+    const rows = data.unlocks.map(u => `<tr class="${u.d < today ? 'muted' : ''}" data-c="${u.c}"><td class="num">${U.dateLabel(u.d)}</td><td class="num">${dl(u)}</td><td class="name-cell">${nameOf(u)}</td>
       <td><small>${U.esc(u.k)}</small></td><td class="num">${shK(u.sh)}</td><td class="num">${pctP(u.pct)}</td><td class="num">${u.val != null ? U.eok(u.val) : '–'}</td>
-      <td class="num">${u.days != null ? `${u.days}일치` : '–'}</td><td class="num">${pctB(u.ret)}</td></tr>`).join('');
-    $('unlock').innerHTML = `<div class="card ipo-card"><h3>보호예수·기관 확약 해제 <small>지난 7일 ~ 앞으로 120일 · 신고서 유통 사다리(기관 확약 배정 전) + 실적보고서 기관 확약 배정 · 주말이면 다음 평일</small></h3>
-      <div class="tbl-wrap"><table class="tbl ipo-tbl" data-nosort><thead><tr><th class="num">날짜</th><th>종목</th><th>무엇</th><th class="num">풀리는 주식</th><th class="num">상장 주식 대비</th>
-      <th class="num">지금 주가로</th><th class="num">20일 거래대금</th><th class="num">공모가 대비</th></tr></thead><tbody>${rows || '<tr><td class="muted">없음</td></tr>'}</tbody></table></div>
+      <td class="num">${u.days != null ? `<b class="${u.days >= 5 ? 'down' : ''}">${u.days}배</b>` : '–'}</td><td><small>${who(u)}</small></td><td class="num">${pctB(u.ret)}</td></tr>`).join('');
+    const soon = (lo, hi) => data.unlocks.filter(u => { const n = dday(u.d, today); return n >= lo && n <= hi && ((u.val || 0) >= 5 || (u.pct || 0) >= 0.01); });
+    const strip = (t, xs) => `<div class="card ipo-card"><h3>${t} <small>${xs.length}건 · 5억↑ 또는 상장 주식 1%↑</small></h3>${xs.length ? `<ul class="ipo-chg">${xs.map(u => `<li><small>${md(u.d)}</small><span><b>${U.esc(u.n)}</b> ${U.esc(u.k)} · ${shK(u.sh)} (${pctP(u.pct)}) · <b>${U.eok(u.val)}</b> · 20일 평균 거래대금의 <b>${u.days ?? '–'}배</b>${u.who ? `<br><small>${u.who.slice(0, 3).map(w => `${U.esc(w.n)} ${shK(w.sh)}${w.avg ? ` 평단 ${won(w.avg)}(${w.mult.toFixed(1)}배)` : ''}`).join(' · ')}</small>` : ''}</span></li>`).join('')}</ul>` : '<p class="muted small">없음</p>'}</div>`;
+    $('unlock').innerHTML = `<div class="ipo-two">${strip('내일·모레 풀림 (D-1~2)', soon(1, 2))}${strip('일주일 안 (D-3~7)', soon(3, 7))}</div><div class="card ipo-card"><h3>보호예수·기관 확약 해제 <small>지난 7일 ~ 앞으로 120일 · 신고서 유통 사다리(기관 확약 배정 전) + 실적보고서 기관 확약 배정 · 주말이면 다음 평일</small></h3>
+      <div class="tbl-wrap"><table class="tbl ipo-tbl" data-nosort><thead><tr><th class="num">날짜</th><th class="num">남은 날</th><th>종목</th><th>무엇</th><th class="num">풀리는 주식</th><th class="num">상장 주식 대비</th>
+      <th class="num">지금 주가로</th><th class="num" title="풀리는 금액 ÷ 20일 평균 거래대금">20일 평균 거래대금의</th><th>주요 주주 (평단 대비)</th><th class="num">공모가 대비</th></tr></thead><tbody>${rows || '<tr><td class="muted">없음</td></tr>'}</tbody></table></div>
       <p class="ipo-note">신고서 사다리의 '상장 N개월 뒤' 물량에는 기관 확약분이 섞여 있을 수 있어(사다리는 확약 배정 전 기준) 두 줄을 더하면 겹칠 수 있다.</p></div>`;
     $('unlock').querySelector('tbody').onclick = e => { const tr = e.target.closest('tr[data-c]'); if (tr && !e.target.closest('a')) location.href = `listed.html?s=${tr.dataset.c}`; };
   }

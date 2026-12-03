@@ -330,10 +330,157 @@ def major_holder(tbs) -> Optional[Dict]:
     return hit
 
 
+# ---------- 주주별 보유·매각제한 (2026-12-03 사용자 요청: 주주별 지분 분해·풀리는 순서) ----------
+STOCK_TYPES = {'보통주', '우선주', '종류주', '전환우선주', '상환전환우선주'}
+SUBTOTAL = re.compile(r'^(소\s*계|합\s*계|총\s*계|계|.*소계|.*합계)$')
+
+
+def is_num_cell(c: str) -> bool:
+    t = (c or '').strip()
+    return bool(t) and bool(re.fullmatch(r'[-−]|\(?-?[\d,]+(?:\.\d+)?\)?\s*%?', t))
+
+
+def period_of(s: str) -> Optional[Dict]:
+    """'36개월' · '상장일로부터 3년' · '2년6개월' · '15일' → {'n', 'u'} (add_period 단위), '-'·없음 → None"""
+    t = re.sub(r'\s', '', s or '')
+    y, m, d = re.search(r'(\d+)년', t), re.search(r'(\d+)개월', t), re.search(r'(\d+)일', t)
+    if re.search(r'20\d\d년', t):
+        return None
+    if y and m:
+        return {'n': int(y.group(1)) * 12 + int(m.group(1)), 'u': '개월'}
+    if y:
+        return {'n': int(y.group(1)), 'u': '년'}
+    if m:
+        return {'n': int(m.group(1)), 'u': '개월'}
+    if d:
+        return {'n': int(d.group(1)), 'u': '일'}
+    return None
+
+
+def months(p: Optional[Dict]) -> float:
+    if not p:
+        return 0.0
+    return p['n'] * {'년': 12, '개월': 1, '일': 1 / 30}[p['u']]
+
+
+def holders(tbs) -> Optional[Dict]:
+    """신고서 '주주별 공모 전후 보유·매각제한물량·매각제한기간' 표(마지막 = 정정 후) → 주주마다 보유와 풀리는 순서.
+    한 주주가 여러 기간으로 나눠 묶으면 아래 줄에 [주식수, 지분율, 기간] 만 이어진다(엘리스파트너스 2개월 456,593 + 3개월 456,592).
+    매각제한·유통가능 열 순서는 회사마다 달라 머리 줄에서 읽는다"""
+    hit = None
+    for rows in tbs:
+        if len(rows) < 5:
+            continue
+        head = ' '.join(' '.join(r) for r in rows[:3])
+        if re.search(r'주주명|성\s*명|명\s*칭|회사명', head) and re.search(r'매각\s*제한|의무\s*보유|보호\s*예수', head) \
+                and re.search(r'공모\s*(?:전|후)', head) and (not hit or len(rows) >= len(hit)):
+            hit = rows                              # 가장 긴 표(같으면 뒤 = 정정 후) — 공동목적보유확약 같은 짧은 표는 건너뛴다
+    if not hit:
+        return None
+    head = ' '.join(' '.join(r) for r in hit[:3])
+    hs = re.sub(r'\s', '', head)
+    i_r, i_f = hs.find('매각제한물량'), hs.find('유통가능')
+    if i_r < 0:
+        i_r = hs.find('의무보유')
+    restricted_first = i_f < 0 or (0 <= i_r < i_f)
+    k = next((j for j, c in enumerate(hit[0]) if re.search(r'공모|소유|보유', c)), 2)
+    out, group, cur = [], None, None
+    for r in hit[1:]:
+        cells = [c for c in r if c is not None]
+        lead = []
+        j = 0
+        while j < len(cells) and not is_num_cell(cells[j]):
+            lead.append(cells[j].strip())
+            j += 1
+        nums = []
+        while j < len(cells) and is_num_cell(cells[j]):
+            nums.append(cells[j])
+            j += 1
+        tail = cells[j:]
+        per = next((period_of(c) for c in tail if period_of(c)), None)
+        lead = [c for c in lead if c and c not in STOCK_TYPES]
+        if not lead:                                   # 이어지는 묶음 줄: [주식수, 지분율, 기간]
+            if cur is not None and nums and per:
+                sh = num(nums[0]) or 0
+                if len(nums) >= 6 and cur['tr'] and abs(sh - cur['pre']) <= 1:
+                    # 같은 주식이 다른 기간으로 한 번 더 묶인 줄(빅웨이브: 1년 + 3년) — 긴 쪽이 풀리는 날
+                    if months(per) > months(cur['tr'][-1]):
+                        cur['tr'][-1].update(per)
+                elif sh > 0:
+                    cur['tr'].append({'sh': sh, **per})
+            continue
+        if len(nums) < 6 or any(SUBTOTAL.match(c) for c in lead) or re.search(r'소계|합계|총계', ' '.join(lead)):
+            if len(lead) >= k - 1 and not re.search(r'소계|합계|총계', ' '.join(lead)) and len(nums) < 6:
+                group = lead[0]
+            cur = None
+            continue
+        if len(lead) >= k - (1 if any(c in STOCK_TYPES for c in r) else 0) and len(lead) >= 2:
+            group, lead = lead[0], lead[1:]
+        name, rel = lead[0], (lead[1] if len(lead) > 1 else '')
+        v = [num(c) or 0 for c in nums]
+        while len(v) < 8:
+            v.append(0)
+        pre, post = v[0], v[2]
+        a, b = v[4], v[6]
+        rst, free = (a, b) if restricted_first else (b, a)
+        cur = {'g': group, 'n': name, 'rel': rel, 'pre': pre, 'post': post, 'free': free, 'tr': []}
+        if rst > 0:
+            cur['tr'].append({'sh': rst, **(per or {'n': 0, 'u': '개월'})})
+        out.append(cur)
+    if not out:
+        return None
+    for h in out:
+        locked = sum(t['sh'] for t in h['tr'])
+        if not h['free'] and h['post'] - locked > max(2, h['post'] * 0.01):
+            h['free'], h['free_implied'] = h['post'] - locked, True      # 유통가능 칸이 '-' 인 표(다비오) — 보유 − 매각제한
+        h['ok'] = abs(h['free'] + locked - h['post']) <= max(2, h['post'] * 0.01)
+    return {'rows': out, 'restricted_first': restricted_first, 'ok': sum(h['ok'] for h in out)}
+
+
+# ---------- 증자 내역 → 라운드별 발행가(무상증자·분할 반영) ----------
+def issues(tbs) -> Optional[List[Dict]]:
+    """'발행일자 · 발행형태 · 주식종류 · 발행수량 · 주당발행가액 · 발행 후 총 주식수 · 주요 투자자' 표 → 라운드마다
+    {d, kind, qty, price, total, who, adj}. adj = 그 뒤 무상증자·액면분할을 반영한 지금 주식 기준 가격(발행 후 총 주식수 비율)"""
+    hit = None
+    for rows in tbs:
+        h0 = ' '.join(rows[0]) if rows else ''
+        if re.search(r'발행\s*일자|일\s*자', h0) and re.search(r'발행\s*가', h0) and len(rows) >= 3:
+            hit = rows
+    if not hit:
+        return None
+    inv_col = next((j for j, c in enumerate(hit[0]) if re.search(r'투자자|배정\s*대상|인수인|행사자', c)), None)
+    out = []
+    for r in hit[1:]:
+        d = next((c for c in r if re.fullmatch(r'\s*\d{4}[.-]\s*\d{1,2}[.-]\s*\d{1,2}\.?\s*', c or '')), None)
+        if not d:
+            continue
+        dd = re.sub(r'\s', '', d).replace('.', '-').rstrip('-')
+        y, mo, da = dd.split('-')[:3]
+        kind = next((c for c in r if re.search(r'증자|전환|분할|무상|행사|합병|설립|병합', c or '')), '')
+        nums = [None if re.fullmatch(r'\s*[-−]\s*', c) else num(c) for c in r if is_num_cell(c)]   # '-' 는 빈칸으로 자리 유지
+        qty = nums[0] if nums else None
+        price = nums[1] if len(nums) > 1 and not re.search(r'무상|분할|병합|전환', kind) else None
+        total = next((x for x in reversed(nums) if x is not None), None) if len(nums) >= 3 else None
+        who = ''
+        if inv_col is not None:
+            tail = [c for c in r[-2:] if c and not is_num_cell(c)]
+            who = tail[-1] if tail else ''
+        out.append({'d': f'{y}-{int(mo):02d}-{int(da):02d}', 'kind': kind, 'qty': qty, 'price': price, 'total': total, 'who': who})
+    if not out:
+        return None
+    # 뒤에 온 무상증자·분할만큼 나눈다: 배수 = 그 줄 발행 후 총 주식수 ÷ 앞 줄 발행 후 총 주식수
+    f = 1.0
+    for i in range(len(out) - 1, -1, -1):
+        out[i]['adj'] = round(out[i]['price'] / f, 1) if out[i]['price'] else None
+        if re.search(r'무상|분할', out[i]['kind']) and i > 0 and out[i]['total'] and out[i - 1]['total']:
+            f *= out[i]['total'] / out[i - 1]['total']
+    return out
+
+
 def read(xml_text: str) -> Dict:
     """1단계 항목(공모가 식·수요예측·유통 비율) + 2단계 항목(유사기업·추정 현가·추정 손익·유통 사다리) + 3단계(최대주주 등 지분)"""
     tbs = tables(xml_text)
     calc = est_calc(tbs)
     return {'formula': price_formula(tbs), 'book': bookbuild(tbs, xml_text), 'float': float_ratio(xml_text),
             'peers': peers(tbs), 'calc': calc, 'est': estimates(tables_ctx(xml_text), calc), 'ladder': ladder(tbs),
-            'major': major_holder(tbs)}
+            'major': major_holder(tbs), 'holders': holders(tbs), 'issues': issues(tbs)}

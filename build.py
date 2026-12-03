@@ -22,6 +22,7 @@ from typing import Optional
 
 import dash
 import db
+import filing
 import flows
 import kind
 import race
@@ -243,7 +244,60 @@ def doc_view(fl, det=None, ld=None, price=None, tv20=None, listed_sh=None):
         vs.append({**{k: v.get(k) for k in ('rcept_no', 'dt', 'title', 'stage', 'band', 'fixed', 'per_share', 'shares', 'mult', 'disc',
                                              'calc_year', 'calc_raw', 'rate', 'est_last', 'book_n', 'peer_applied')}, 'peer_chg': chg})
     view['versions'] = vs or None
+    view['holders'] = holder_view(fl, ld, price, listed_sh, tv20)
     return view
+
+
+def _nk(s: str) -> str:
+    return re.sub(r'\(주\)|㈜|주식회사|유한회사|\s|[-·,.()]', '', s or '').upper()
+
+
+def avg_cost(name: str, rounds) -> Optional[Dict]:
+    """주주 이름이 증자 내역 '주요 투자자' 칸에 있으면 그 라운드 발행가(무상증자·분할 반영)의 수량 가중 평균 — '계산'.
+    이름 표기가 조금 달라도(앨리스/엘리스, 20-1/2022-1) 비슷하면 같은 곳으로 본다"""
+    import difflib
+    k = _nk(name)
+    if len(k) < 3:
+        return None
+    got = []
+    for r in rounds or []:
+        if not r.get('adj') or not r.get('who'):
+            continue
+        for w in re.split(r'[,，/、\n]|\s외\s', r['who']):
+            wk = _nk(w)
+            if len(wk) >= 3 and (wk == k or difflib.SequenceMatcher(None, wk, k).ratio() >= 0.86):
+                got.append(r)
+                break
+    if not got:
+        return None
+    q = sum(r['qty'] or 1 for r in got)
+    return {'v': round(sum(r['adj'] * (r['qty'] or 1) for r in got) / q, 1), 'src': '계산', 'rounds': [r['d'] for r in got]}
+
+
+def holder_view(fl, ld, price, listed_sh, tv20):
+    """주주별 보유·평단·풀리는 순서 (2026-12-03 사용자 요청) — 신고서 '주주별 매각제한' 표 + 증자 내역"""
+    h = (fl or {}).get('holders')
+    if not h:
+        return None
+    rounds = (fl or {}).get('issues') or []
+    rows = []
+    for r in h['rows']:
+        if re.search(r'공모주주|공모주식|^-$', r['n']) or not r['post']:
+            continue
+        tr = []
+        if r['free']:
+            tr.append({'sh': r['free'], 'm': 0, 'lab': '상장일', 'd': ld})
+        for t in sorted(r['tr'], key=lambda t: filing.months(t)):
+            mo = filing.months(t)
+            tr.append({'sh': t['sh'], 'm': round(mo, 2), 'lab': f"{t['n']}{t['u']}", 'd': add_period(ld, t['n'], t['u']) if ld else None})
+        ac = avg_cost(r['n'], rounds)
+        rows.append({'n': r['n'], 'g': r['g'], 'rel': r['rel'], 'post': r['post'], 'pct': round(r['post'] / listed_sh, 4) if listed_sh else None,
+                     'tr': tr, 'ok': r['ok'], 'avg': ac['v'] if ac else None, 'avg_src': ac['src'] if ac else None,
+                     'mult': round(price / ac['v'], 2) if ac and price else None})
+    rows.sort(key=lambda z: -z['post'])
+    rp = [{'d': r['d'], 'kind': r['kind'], 'qty': r['qty'], 'price': r['price'], 'adj': r['adj'], 'who': r['who']} for r in rounds if r.get('adj')]
+    return {'rows': rows, 'rounds': rp or None, 'ok': sum(z['ok'] for z in rows), 'n': len(rows),
+            'n_avg': sum(1 for z in rows if z['avg'])}
 
 
 def build_listed(con, now, ranks, asof):
@@ -495,6 +549,18 @@ def build_unlocks(listed):
             if r['d'] and lo <= r['d'] <= hi and r['sh'] > 0:
                 out.append({'d': r['d'], 'c': x['c'], 'n': x['n'], 'k': f"기관 {r['k']} 확약", 'sh': r['sh'], 'val': r['val'], 'days': r['days'],
                             'pct': round(r['sh'] / sh, 4) if sh else None, 'ret': x.get('ret'), 'src': '실적보고서'})
+    # 그날 풀리는 주주(신고서 주주별 표) — 알림·해제 표에 '누가 얼마나, 평단은' 을 붙인다
+    for e in out:
+        if e['src'] != '신고서 사다리':
+            continue
+        x = next((y for y in listed if y['c'] == e['c']), None)
+        hv = ((x or {}).get('doc') or {}).get('holders') or {}
+        who = []
+        for r in hv.get('rows') or []:
+            sh = sum(t['sh'] for t in r['tr'] if t['d'] == e['d'] and t['m'] > 0)
+            if sh:
+                who.append({'n': r['n'], 'rel': r['rel'], 'sh': sh, 'avg': r['avg'], 'mult': r['mult']})
+        e['who'] = sorted(who, key=lambda z: -z['sh'])[:8] or None
     out.sort(key=lambda e: (e['d'], -(e['val'] or 0)))
     return out
 
