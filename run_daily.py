@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""매일 갱신: collect.py(KIND·DART) → build.py → alert.py(@beomjun_ipo_bot) → publish.py(암호 배포). launchd com.kimbob.beomsipo.daily 가 부른다.
+"""매일 갱신: collect.py(KIND·DART) → build.py → build_extra.py → alert.py(@beomjun_ipo_bot) → publish.py(암호 배포). launchd com.kimbob.beomsipo.daily 가 부른다.
 
   python3 run_daily.py           # 전부
   python3 run_daily.py --build   # 수집 없이 빌드·배포만 (시세만 바뀌었을 때)
@@ -46,6 +46,7 @@ def main() -> int:
         bad |= run('collect.py') != 0          # 수집이 일부 실패해도 빌드는 한다(받아 둔 것으로)
     if run('build.py') != 0:
         return 1
+    run('build_extra.py')                       # S7 보강 칸(테마·락업 뒤 편입·외국인 매집·클라이맥스) → extra.json. 실패해도 나머지는 계속
     if '--no-alert' not in sys.argv:
         run('alert.py')                         # 토큰이 없으면 아무것도 안 보낸다. 실패해도 배포는 한다
     if '--no-publish' not in sys.argv:

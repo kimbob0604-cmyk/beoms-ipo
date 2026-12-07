@@ -40,10 +40,10 @@ URL = f'https://kimbob0604-cmyk.github.io/{SITE_REPO}/'
 SALT = ROOT / 'lock_salt.txt'
 ITER = 250_000
 CHECK = b'beoms-ipo-ok'
-OWN_ASSETS = ('css/ipo.css', 'js/ipo.js', 'js/target.js', 'js/stats.js', 'js/lock.js')
+OWN_ASSETS = ('css/ipo.css', 'css/extra.css', 'js/ipo.js', 'js/target.js', 'js/stats.js', 'js/extra.js', 'js/lock.js')   # extra = 수급·편입 탭 보강 칸(build_extra.py)
 DASH_ASSETS = ('css/app.css', 'js/util.js', 'js/plot.js', 'js/dartfmt.js', 'js/fund.js', 'js/stock.js')
 # 이 폴더 data → 배포본 이름 (잠가서 <이름>.enc)
-FILES = {'ipo.json': 'ipo.json', 'stats.json': 'stats.json'}
+FILES = {'ipo.json': 'ipo.json', 'stats.json': 'stats.json', 'extra.json': 'extra.json'}
 
 
 def _env_file() -> dict:

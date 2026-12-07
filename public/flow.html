@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/ipo.css">
+<link rel="stylesheet" href="css/extra.css">
 <script>
   // 깜빡임 방지: 저장된 테마를 렌더 전에 적용
   try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
@@ -30,12 +31,17 @@
 </header>
 
 <main>
-  <div class="page-head"><h1>수급·편입</h1><p>지수 신규상장 특례 레이스(상장 15거래일 평균 시총 순위·유동시총 조건·편입일·예상 유입), 보호예수·기관 확약 해제 캘린더(120일), ETF 실제 편입과 유사기업을 담은 ETF, 상장 후 투자자별 누적 순매수.</p></div>
+  <div class="page-head"><h1>수급·편입</h1><p>지수 신규상장 특례 레이스(상장 15거래일 평균 시총 순위·유동시총 조건·편입일·예상 유입), 보호예수·기관 확약 해제 캘린더(120일), ETF 실제 편입과 유사기업을 담은 ETF, 상장 후 투자자별 누적 순매수. 아래에 테마 매핑·락업 뒤 편입 후보·외국인 매집·매수 클라이맥스.</p></div>
   <section id="race"></section>
   <section id="unlock"></section>
   <section id="etf"></section>
   <section id="flows"></section>
+  <section id="x-theme"></section>
+  <section id="x-lock"></section>
+  <section id="x-foreign"></section>
+  <section id="x-climax"></section>
   <p class="msg" id="msg">불러오는 중…</p>
+  <p class="msg" id="x-msg">보강 칸 불러오는 중…</p>
 </main>
 
 <footer id="foot"></footer>
@@ -49,5 +55,6 @@
 <script src="js/stock.js"></script>
 <script src="js/target.js"></script>
 <script src="js/ipo.js"></script>
+<script src="js/extra.js"></script>
 </body>
 </html>

@@ -124,3 +124,12 @@ run_daily.py 가 빌드 뒤에 alert.py 를 부른다(토큰이 없으면 아무
 ## 남은 것
 
 KDR(테라뷰·인제니아) · 사업 요약 글 초안 · 상장 전 CB·RCPS · EV/EBITDA 회사의 지금 배수 · IPO 바이오 회사 rNPV(범스 바이오).
+
+## 수급·편입 탭 보강 칸 (2026-12-08) — 계획 `~/Beom's Dashboard/docs/memo-roadmap.md` S7
+
+- `flow.html` 아래 네 칸(`public/js/extra.js`·`public/css/extra.css`) ← `public/data/extra.json` ← `build_extra.py`(계산 `extra.py`, 테스트 `tests/test_extra.py`). `run_daily.py` 가 `build.py` 뒤에 부르고, 배포는 잠근 `extra.json.enc` 로만 올린다(`publish.py` FILES·OWN_ASSETS, `lock.js` OWN).
+- 테마 매핑: `theme_map.json`(키워드 → 테마, 1차 초안)으로 신고서 사업 글·주요제품에서 찾는다. 테마별 상장 종목의 20·60거래일 시총 변화 중앙값(n 표시).
+- 락업 뒤 편입 후보: 남은 해제 물량 ≤ 35% 이고 한 번에 10% 이상 풀린 적이 있으며, 시총 순위가 신규상장 특례 문턱(코스닥 30위·코스피 50위)의 4배 안. 정기변경 편입 규칙은 반영하지 않았다.
+- 외국인 매집: 상장 뒤 외국인 누적 순매수(금액, 유통 시총 대비)와 순매수한 날 비율. 매수 클라이맥스: 상장 뒤 거래대금 최고일과 그 뒤 시총 변화.
+- 문턱값은 `extra.py` 위 상수이고 화면에 같은 숫자를 적는다. 시세는 범스보드 `history.db` 를 읽기만 한다.
+
