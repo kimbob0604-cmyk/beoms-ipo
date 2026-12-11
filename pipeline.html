@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>파이프라인 · Beom's IPO</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="css/app.css?v=dc769db4">
+<link rel="stylesheet" href="css/ipo.css?v=b8ce3033">
+<script>
+  // 깜빡임 방지: 저장된 테마를 렌더 전에 적용
+  try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Beom's IPO</div>
+  <nav class="tabs">
+    <a class="tab" href="./">오늘</a>
+    <a class="tab on" href="pipeline.html">파이프라인</a>
+    <a class="tab" href="listed.html">상장 1년</a>
+    <a class="tab" href="flow.html">수급·편입</a>
+    <a class="tab" href="target.html">목표 시총</a>
+    <a class="tab" href="stats.html">사후 통계</a>
+  </nav>
+  <div class="top-right">
+    <span class="muted small" id="asof"></span>
+    <button id="theme" class="icon-btn" aria-label="다크 모드 전환" title="다크 모드 전환">◐</button>
+  </div>
+</header>
+
+<main>
+  <div class="page-head"><h1>파이프라인</h1><p>상장 예정 회사를 단계별로: 예심 청구 → 승인 → 증권신고서 → 수요예측 → 공모가 확정 → 청약 → 상장 대기. 예상 시총은 희망 공모가 밴드 × 신고서의 공모 후 주식수, 주관사 평가 시총은 할인 전 주당 평가가액 × 같은 주식수.</p></div>
+  <section id="filters"></section>
+  <section id="board"></section>
+  <section id="detail"></section>
+  <section id="withdrawn"></section>
+  <p class="msg" id="msg">불러오는 중…</p>
+</main>
+
+<footer id="foot"></footer>
+
+<!-- util·plot·dartfmt·fund·stock 은 범스보드 public/js 의 것 (serve.py 가 내준다) — 종목 이름을 누르면 범스보드와 같은 패널 -->
+<script src="js/lock.js?v=f27de7a2"></script>   <!-- 배포본에서만 잠금 (publish.py) -->
+<script src="js/util.js?v=ef842bfc"></script>
+<script src="js/plot.js?v=2915a0c0"></script>
+<script src="js/dartfmt.js?v=5de59fe4"></script>
+<script src="js/fund.js?v=5fba0c6b"></script>
+<script src="js/stock.js?v=ec89c2ee"></script>
+<script src="js/target.js?v=57e999a6"></script>
+<script src="js/ipo.js?v=f411df45"></script>
+</body>
+</html>
