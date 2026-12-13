@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import build  # noqa: E402
+import dart_sync  # noqa: E402
 import filing  # noqa: E402
 
 F5 = ROOT / 'tests' / 'fixtures' / 'fix5'
@@ -236,6 +237,92 @@ class Fix5MarketCap(unittest.TestCase):
         o = doc('interx')['offer']
         self.assertEqual((o['sec']['shares'], o['sec']['price'], o['sec']['amount']), (2400000, 8000, 19200000000))
         self.assertEqual((o['sched']['sub_from'], o['sched']['sub_to']), ('2026-12-09', '2026-12-10'))      # '2026.12.9(수)~12.10(목)'
+
+
+
+
+# 범한메카텍 투자설명서(20261207000209)의 주주 표 그대로: 머리가 한 줄이고, 매각제한과 유통가능 사이에 기간과 사유 칸이 끼어 있으며,
+# 구분 칸 없이 첫 칸이 주주명이다. '기존주주 소계' 줄과 구주매출 공모주주 줄이 함께 있다
+BH_HOLDERS = [
+    ['주주명', '회사와의 관계', '주식의 종류', '공모 전 주식수', '공모 전 지분율', '공모 후 주식수', '공모 후 지분율', '매각제한 주식수', '매각제한 지분율',
+     '매각제한기간(상장일 기준)', '매각제한사유', '유통가능 주식수', '유통가능 지분율'],
+    ['범한산업㈜', '최대주주', '보통주', '20,199,659', '73.17%', '16,299,659', '50.23%', '16,299,659', '50.23%', '2년 6개월', '최대주주등 의무보유(주1)', '-', '-'],
+    ['제이앤알파 유한회사', '기타(재무적투자자)', '보통주', '1,736,112', '6.29%', '1,736,112', '5.35%', '1,736,112', '5.35%', '6개월', '최대주주 소유주식 취득자 의무보유(주2)', '-', '-'],
+    ['비엔케이 그린에너지조합 제1호', '기타(재무적투자자)', '보통주', '1,157,408', '4.19%', '1,157,408', '3.57%', '1,157,408', '3.57%', '6개월', '〃', '-', '-'],
+    ['노앤성장지원사모투자합자회사', '기타(재무적투자자)', '보통주', '1,041,667', '3.77%', '1,041,667', '3.21%', '1,041,667', '3.21%', '6개월', '〃', '-', '-'],
+    ['케이디비키움테크그로스사모투자합자회사', '기타(재무적투자자)', '보통주', '694,445', '2.52%', '694,445', '2.14%', '694,445', '2.14%', '6개월', '〃', '-', '-'],
+    ['브이엘구스타프사모투자합자회사', '기타(재무적투자자)', '보통주', '462,963', '1.68%', '462,963', '1.43%', '462,963', '1.43%', '6개월', '〃', '-', '-'],
+    ['엔에이치-비엔케이 그린에너지조합 제1호', '기타(재무적투자자)', '보통주', '694,445', '2.52%', '694,445', '2.14%', '694,445', '2.14%', '6개월', '〃', '-', '-'],
+    ['머카바-빌랑스 Next-Power 신기술조합 제1호', '기타(재무적투자자)', '보통주', '925,926', '3.35%', '925,926', '2.85%', '925,926', '2.85%', '6개월', '〃', '-', '-'],
+    ['산은캐피탈㈜', '기타(재무적투자자)', '보통주', '694,445', '2.52%', '694,445', '2.14%', '694,445', '2.14%', '6개월', '〃', '-', '-'],
+    ['기존주주 소계', '-', '-', '27,607,070', '100.00%', '23,707,070', '73.06%', '23,707,070', '73.06%', '-', '-', '-', '-'],
+    ['공모주주(신주모집, 우리사주 배정분 제외)', '-', '보통주', '-', '-', '4,584,000', '14.13%', '-', '-', '-', '-', '4,584,000', '14.13%'],
+    ['공모주주(구주매출, 우리사주 배정분 제외)', '-', '보통주', '-', '-', '3,724,500', '11.48%', '-', '-', '-', '-', '3,724,500', '11.48%'],
+    ['NH투자증권㈜, 유진투자증권㈜', '상장주선인', '보통주', '-', '-', '43,859', '0.14%', '43,859', '0.14%', '3개월', '상장주선인 의무인수(주3)', '-', '-'],
+    ['우리사주조합', '우리사주조합', '보통주', '-', '-', '391,500', '1.21%', '391,500', '1.21%', '예탁일로부터 1년', '우리사주 의무예탁(주4)', '-', '-'],
+    ['합계', '-', '-', '27,607,070', '100.00%', '32,450,929', '100.00%', '24,142,429', '74.40%', '-', '-', '8,308,500', '25.60%'],
+]
+
+
+class ReviewRegressions(unittest.TestCase):
+    """2026-12-13 독립 검토에서 막으라고 한 네 가지: 신청 확약과 배정 확약 섞임, 유통물량 이중 차감, 주주 소계 중복, 구주매출의 발행주식 수 중복"""
+
+    def test_commit_at_apply_and_at_alloc_are_separate(self):
+        """신청 확약(수요예측 신청 수량 기준)과 배정 확약(실제 배정 수량 기준)은 다른 문서의 다른 값이다. 하나에어로 4.16% 와 72.69%"""
+        book = doc('hanaaero_book')
+        res = filing.result_report(filing.tables(gz(F5 / 'hanaaero_result.xml.gz')))
+        v = build.commit_view({'book': book['book'], 'result': res})
+        self.assertAlmostEqual(v['commit'], 0.0416, places=4)
+        self.assertAlmostEqual(v['commit_alloc'], 0.7269, places=4)
+        self.assertNotEqual(v['commit'], v['commit_alloc'])
+        self.assertIsNone(build.commit_view({'book': book['book']})['commit_alloc'])          # 실적보고서 전에는 배정 값이 없다(신청 값으로 채우지 않는다)
+        fs = dart_sync.field_set(book, res)
+        self.assertEqual({k for k in fs if k.startswith('commit')}, {'commit_apply', 'commit_alloc'})
+        self.assertAlmostEqual(fs['commit_apply']['v'], 0.0416, places=4)
+        self.assertAlmostEqual(fs['commit_alloc']['v'], 0.7269, places=4)
+
+    def test_float_commit_is_deducted_once(self):
+        """KIND 상장일 유통 물량은 이미 기관 확약 배정분이 빠진 값이다. 하나에어로: 신고서 5,465,381주(30.8%) − 확약 배정 2,398,777주 = 3,066,604주(17.3%)"""
+        res = filing.result_report(filing.tables(gz(F5 / 'hanaaero_result.xml.gz')))
+        fl = {'float': 0.3083, 'float_info': {'sh': 5465381, 'ratio': 0.3083, 'total': 17729964, 'src': '주주별 표 합계', 'conflict': False}, 'result': res}
+        pre = build.float_view(fl)                                           # 상장 전: 신고서 값 그대로 + 한 번 뺀 값을 따로
+        self.assertEqual((pre['float'], pre['float_src'], pre['float_net']), (0.3083, '주주별 표 합계', 0.173))
+        post = build.float_view(fl, kind_sh=3066604, listed_sh=17729964)     # 상장 뒤: KIND 값 그대로. 또 빼지 않는다
+        self.assertEqual((post['float'], post['float_src'], post['float_net']), (0.173, 'KIND', None))
+        self.assertEqual(post['float'], pre['float_net'])                    # 한 번 뺀 값 = KIND 값
+        no_res = build.float_view({'float': 0.3083, 'float_info': fl['float_info']})
+        self.assertIsNone(no_res['float_net'])                               # 실적보고서 전: 뺄 수량을 모르면 빼지 않는다
+        bad = build.float_view({**fl, 'result': {**res, 'lock_ok': False}})
+        self.assertIsNone(bad['float_net'])                                  # 확약 줄 합이 안 맞으면 쓰지 않는다
+
+    def test_subtotal_rows_are_not_counted_twice(self):
+        """'기존주주 소계' 23,707,070주를 주주 줄로 세면 합이 56,157,999주가 된다"""
+        h = filing.holders([BH_HOLDERS])
+        names = [r['n'] for r in h['rows']]
+        self.assertEqual(len(h['rows']), 13)
+        self.assertFalse([n for n in names if '소계' in n.replace(' ', '') or n.replace(' ', '') == '합계'])
+        self.assertEqual((h['sum_post'], h['total']['post'], h['sum_ok']), (32450929, 32450929, True))
+        self.assertEqual(sum(r['pre'] for r in h['rows']), 27607070)
+        self.assertEqual((h['total']['rst'], h['total']['free']), (24142429, 8308500))       # 기간과 사유 칸이 사이에 낀 서식: 칸 자리로 읽는다
+        self.assertEqual(sum(r['free'] for r in h['rows']), 8308500)
+        self.assertEqual((names[0], h['rows'][0]['rel'], h['rows'][0]['g']), ('범한산업㈜', '최대주주', None))   # 구분 칸이 없는 표: 이름이 밀리지 않는다
+
+    def test_old_shares_sold_do_not_add_to_listed_shares(self):
+        """구주매출 3,900,000주(우리사주 배정분 포함)는 최대주주 보유가 20,199,659 → 16,299,659 로 줄어든 만큼이다. 상장 주식수에 더하지 않는다"""
+        h = filing.holders([BH_HOLDERS])
+        old_sale = 20199659 - 16299659
+        self.assertEqual(old_sale, 3900000)
+        b = dart_sync.share_bridge(h['total']['pre'], h['total']['post'], 8700000, old_sale)
+        self.assertEqual((b['new'], b['gap'], b['ok']), (4800000, 43859, True))               # 남는 43,859주 = 상장주선인 의무인수
+        self.assertEqual(h['total']['pre'] + 8700000 + 43859 - h['total']['post'], old_sale)  # 공모 주식수를 통째로 더하면 구주매출만큼 많다
+        self.assertIs(dart_sync.share_bridge(h['total']['pre'], h['total']['pre'] + 8700000 + 43859, 8700000, old_sale)['ok'], False)
+        f = dart_sync.facts({'holders': h, 'list_sh': {'sh': h['total']['pre'] + 8700000 + 43859}, 'offer': {'sec': {'shares': 8700000}},
+                             'estk': {'증권의종류': [{'stkcnt': '8,700,000'}], '매출인에관한사항': [{'slstk': '3,900,000'}]}})
+        self.assertIn('상장 예정 주식수(구주매출이 두 번 더해진 것으로 보임)', f['unknown'])
+        g = dart_sync.facts({'holders': h, 'list_sh': {'sh': h['total']['post']}, 'offer': {'sec': {'shares': 8700000}},
+                             'estk': {'증권의종류': [{'stkcnt': '8,700,000'}], '매출인에관한사항': [{'slstk': '3,900,000'}]}})
+        self.assertTrue(g['mcap']['bridge']['ok'])
+        self.assertNotIn('상장 예정 주식수(구주매출이 두 번 더해진 것으로 보임)', g['unknown'])
 
 
 if __name__ == '__main__':

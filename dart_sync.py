@@ -13,14 +13,26 @@
   6 조립     assemble(): 화면이 쓰는 kind_detail 'filing' 레코드. facts() 가 일정, 가격, 배정, 확약, 유통, 주주, 시총 입력값을
              출처와 함께 한 곳에 모으고 확인 안 된 값은 unknown 에 이름으로 남긴다(어림값으로 채우지 않는다)
   7 반영     upsert_json(): 내용이 같으면 쓰지 않는다 → 몇 번을 돌려도 결과가 같다
+
+보존하는 것(2026-12-13 검토 반영)
+  접수번호      dart_filing 의 열쇠. 같은 공시는 한 번만
+  원문 해시      doc_meta(): 읽은 원문의 sha256 과 길이. 회사 레코드 docs 와 판본 레코드에 남긴다(같은 접수번호의 원문이 바뀌었는지 알 수 있다)
+  파서 판        filing.PARSER_VERSION. 저장된 판이 지금과 다르면 받아 둔 원문을 다시 읽는다
+  검증 상태      field_set(): 값마다 ok(원문 안에서 교차 확인) / read(읽었지만 대조 수단 없음) / conflict(서로 안 맞음)
+  필드 단위 반영  merge_fields(): 판본을 접수번호 순으로 보며 값마다 가장 늦은 판본의 것을 쓴다. 늦은 판본에서 못 읽은 값은
+                 앞 판본의 값을 가져오되(carried) 발행조건확정보다 앞선 값이면 stale 로 표시하고 확정 계산에는 쓰지 않는다
+  받은 데까지    checkpoint: 요청 제한(020)이나 점검(800)으로 멈춘 자리와 격리한 항목(900)을 kind_detail 'sync' 에 둔다
 """
 
+import hashlib
 import json
+import re
 import sys
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
 import dart_ipo
+import filing
 
 OVERLAP_DAYS = 7
 RES_FIX_DAYS = 45       # 실적보고서 정정본을 같은 공모의 것으로 보는 기간
@@ -55,6 +67,71 @@ def upsert_filings(con, rows: List[Dict]) -> Dict:
         n['changed' if old else 'new'] += 1
     con.commit()
     return n
+
+
+def is_followup(report_nm: str) -> bool:
+    """회사 고유번호로 받은 발행공시 가운데 지분증권 신고서에 이어지는 것: 신고서(지분증권)와 그 정정, 발행조건확정, 투자설명서,
+    증권발행실적보고서, 철회신고서. 채무증권, 파생결합증권, 합병 신고서는 뺀다"""
+    t = report_nm.replace(' ', '')
+    if re.search(r'채무증권|파생결합|합병|분할|주식의포괄적|집합투자|증권예탁', t):
+        return False
+    return bool(re.search(r'지분증권|투자설명서|증권발행실적보고서|철회신고서', t))
+
+
+def followups(rows: List[Dict], have: List[Dict], days: int = 120) -> List[Dict]:
+    """회사 단위 조회 결과에서 이 회사의 지분증권 신고서에 이어지는 줄만. 투자설명서, 실적보고서, 철회는 제목만으로는 어느 증권의 것인지
+    모르므로, 이미 가진 지분증권 신고서 계열의 첫 접수일부터 마지막 접수일 뒤 days 일까지의 것만 받는다"""
+    eq = sorted(f['rcept_dt'] for f in [*have, *rows] if '지분증권' in f['report_nm'])
+    if not eq:
+        return []
+    lo, hi = eq[0], (datetime.strptime(eq[-1], '%Y%m%d') + timedelta(days=days)).strftime('%Y%m%d')
+    return [r for r in rows if is_followup(r['report_nm']) and lo <= r['rcept_dt'] <= hi]
+
+
+# ---------- 받은 데까지(체크포인트)와 격리 ----------
+QUARANTINE_HOURS = 24        # 격리한 항목을 다시 불러 보기까지. 연달아 실패하면 배로 늘어난다(최대 7일)
+MAINT_HOURS = 3              # 점검(800)을 만난 뒤 DART 를 다시 부르기까지
+
+
+def checkpoint(con) -> Dict:
+    r = con.execute("SELECT data FROM kind_detail WHERE kind='sync' AND key='dart'").fetchone()
+    cp = json.loads(r['data']) if r and r['data'] else {}
+    cp.setdefault('quarantine', {})
+    return cp
+
+
+def save_checkpoint(con, cp: Dict):
+    upsert_json(con, 'sync', 'dart', cp)
+    con.commit()
+
+
+def hold_until(cp: Dict, now: datetime) -> Optional[str]:
+    """점검으로 미뤄 둔 시각이 아직 안 지났으면 그 시각"""
+    t = cp.get('retry_after')
+    return t if t and t > now.isoformat(timespec='seconds') else None
+
+
+def quarantine(cp: Dict, key: str, err: str, now: datetime):
+    q = cp['quarantine'].get(key) or {'n': 0}
+    q['n'] += 1
+    q['err'] = err[:120]
+    q['until'] = (now + timedelta(hours=min(QUARANTINE_HOURS * 2 ** (q['n'] - 1), 24 * 7))).isoformat(timespec='seconds')
+    cp['quarantine'][key] = q
+
+
+def quarantined(cp: Dict, key: str, now: datetime) -> bool:
+    q = cp['quarantine'].get(key)
+    return bool(q and q['until'] > now.isoformat(timespec='seconds'))
+
+
+def release(cp: Dict, key: str):
+    cp['quarantine'].pop(key, None)
+
+
+def doc_meta(text: str) -> Dict:
+    """읽은 원문의 해시와 길이"""
+    b = text.encode('utf-8')
+    return {'sha256': hashlib.sha256(b).hexdigest(), 'len': len(b)}
 
 
 # ---------- 3 회사 잇기 ----------
@@ -131,7 +208,7 @@ def pick_docs(fl: List[Dict], upto: Optional[str] = None) -> Dict:
 
 # ---------- 6 조립 ----------
 def assemble(pick: Dict, got: Dict, result: Dict, versions: List[Dict], estk_last: Optional[Dict], sig: str, kind_offer: Optional[Dict] = None,
-             extra: Optional[Dict] = None) -> Dict:
+             extra: Optional[Dict] = None, docs: Optional[Dict] = None) -> Dict:
     """읽은 문서들 → kind_detail 'filing' 레코드(화면이 쓰는 모양 그대로 + list_sh, float_info, offer, facts).
     got = {'full': filing.read(...), 'fix': ...}. 공모가 식은 둘 중 늦은 문서, 나머지는 전문 먼저, 전문에 없으면 확정에서"""
     stg = lambda f: dart_ipo.stage_of(f['report_nm'])        # noqa: E731
@@ -149,8 +226,149 @@ def assemble(pick: Dict, got: Dict, result: Dict, versions: List[Dict], estk_las
             'result': result, 'result_rcept': pick['res']['rcept_no'] if pick.get('res') else None,
             'versions': versions, 'estk': estk_last}
     data.update(extra or {})
-    data['facts'] = facts(data, kind_offer, fixed_filed=bool(pick.get('fix')))
+    data['parser'] = filing.PARSER_VERSION
+    data['docs'] = docs or {}                                  # 접수번호 → 읽은 원문의 sha256, 길이
+    chain = [{'rcept_no': v['rcept_no'], 'stage': v.get('stage'), 'fields': v.get('fields') or {}} for v in versions]
+    fix_no = pick['fix']['rcept_no'] if pick.get('fix') else None
+    chain += [{'rcept_no': pick[k]['rcept_no'], 'stage': dart_ipo.stage_of(pick[k]['report_nm']),
+               'fields': field_set(got[k], fixed_filed=bool(fix_no) and pick[k]['rcept_no'] >= fix_no)} for k in ('fix', 'full') if k in got]
+    if pick.get('res') and result:
+        chain.append({'rcept_no': pick['res']['rcept_no'], 'stage': '발행실적', 'fields': field_set({}, result)})
+    data['fields'] = merge_fields(chain, fix_no)
+    data['facts'] = apply_fields(facts(data, kind_offer, fixed_filed=bool(pick.get('fix'))), data['fields'])
     return data
+
+
+# ---------- 필드 단위 반영 ----------
+FIELD_LABEL = {'band': '희망 공모가', 'fixed': '확정 공모가', 'sub': '청약일', 'pay': '납입일', 'offer_sh': '공모 주식수', 'alloc': '배정',
+               'commit_apply': '확약 비율(신청)', 'commit_alloc': '확약 비율(배정)', 'float': '유통 가능 물량', 'holders': '주주 구성',
+               'list_sh': '상장 예정 주식수'}
+CONFIRM_SAFE = {'band'}          # 발행조건확정 뒤에도 앞 판본의 값이 그대로 맞는 것(밴드는 확정 전 판본에만 온전히 있다)
+
+
+def field_set(r: Dict, result: Optional[Dict] = None, fixed_filed: bool = False) -> Dict:
+    """문서 하나(filing.read 결과, 실적보고서는 result)에서 읽은 값과 검증 상태. {이름: {'v': 값, 'st': 'ok' | 'read' | 'conflict'}}
+      ok        원문 안에서 교차 확인됨(합계 대조, 두 출처 이상 일치)
+      read      읽었지만 대조할 수단이 없음
+      conflict  원문 안에서 서로 안 맞거나 표는 있는데 값을 정하지 못함"""
+    of = r.get('offer') or {}
+    sec, sched, alloc = of.get('sec') or {}, of.get('sched') or {}, of.get('alloc') or {}
+    fm, book = r.get('formula') or {}, r.get('book') or {}
+    fi, ls, hd = r.get('float_info') or {}, r.get('list_sh') or {}, r.get('holders') or {}
+    out = {}
+
+    def put(name, v, st):
+        if v is not None:
+            out[name] = {'v': v, 'st': st}
+
+    band = fm.get('band0') or fm.get('band')
+    if band and band[0] != band[1]:
+        put('band', band, 'read')
+    fixed = fm.get('fixed') or (sec.get('price') if fixed_filed else None)      # 확정 신고서부터는 증권 표의 모집가액이 확정가
+    if fixed:
+        put('fixed', fixed, 'ok' if fm.get('fixed') and sec.get('price') == fm['fixed'] else 'read')
+    if sched.get('sub_from'):
+        put('sub', [sched['sub_from'], sched.get('sub_to')], 'read')
+    put('pay', sched.get('pay'), 'read')
+    if sec.get('shares'):
+        tot = (alloc.get('합계') or {}).get('sh')
+        put('offer_sh', sec['shares'], 'ok' if tot and tot[-1] == sec['shares'] and of.get('alloc_ok') else 'read')
+    if alloc:
+        put('alloc', {k: v['sh'] for k, v in alloc.items()}, 'ok' if of.get('alloc_ok') else ('conflict' if of.get('alloc_ok') is False else 'read'))
+    if book:
+        if book.get('commit') is None:
+            out['commit_apply'] = {'v': None, 'st': 'conflict'}
+        else:
+            put('commit_apply', book['commit'], 'conflict' if book.get('commit_ok') is False else ('ok' if book.get('commit_ok') else 'read'))
+    if fi.get('ratio') is not None:
+        put('float', {'ratio': fi['ratio'], 'sh': fi.get('sh')}, 'conflict' if fi.get('conflict') else ('ok' if (fi.get('agree') or 0) >= 2 else 'read'))
+    if hd.get('rows'):
+        put('holders', {'n': len(hd['rows']), 'sum_post': hd.get('sum_post'), 'total_post': (hd.get('total') or {}).get('post')},
+            'ok' if hd.get('sum_ok') else ('conflict' if hd.get('sum_ok') is False else 'read'))
+    if ls.get('sh'):
+        put('list_sh', ls['sh'], 'ok' if (ls.get('agree') or 0) >= 2 else 'read')
+    if result and result.get('lock'):
+        put('commit_alloc', result.get('lock_commit'), 'ok' if result.get('lock_ok') else ('conflict' if result.get('lock_ok') is False else 'read'))
+    return out
+
+
+def merge_fields(chain: List[Dict], fix_no: Optional[str] = None) -> Dict:
+    """판본들(접수번호 순)의 field_set 을 값 단위로 합친다. {이름: {'v', 'st', 'rcept_no', 'stage', 'carried', 'stale'}}
+      값마다 그 값을 가진 가장 늦은 판본의 것을 쓴다(정정본 우선).
+      가장 늦은 값이 conflict 인데 같은 쪽(발행조건확정 앞이면 앞, 뒤면 뒤)의 앞 판본에 ok 값이 있으면 그쪽을 쓴다.
+      carried = 마지막 문서가 아닌 앞 판본에서 가져온 값. stale = 발행조건확정보다 앞선 판본의 값(공모 주식수, 유통, 주주가 확정 때 바뀐다)
+      → stale 값은 화면과 확정 계산에 쓰지 않고 '확인 필요' 로 남긴다"""
+    chain = sorted((c for c in chain if c.get('rcept_no')), key=lambda c: c['rcept_no'])
+    body = [c['rcept_no'] for c in chain if c.get('stage') != '발행실적']
+    last = body[-1] if body else None
+    side = lambda n: bool(fix_no) and n < fix_no                 # noqa: E731  확정보다 앞인가
+    out = {}
+    for name in FIELD_LABEL:
+        hits = [(c['rcept_no'], c.get('stage'), c['fields'][name]) for c in chain if name in (c.get('fields') or {})]
+        if not hits:
+            continue
+        no, stage, f = hits[-1]
+        if f['st'] == 'conflict':
+            ok = [h for h in hits[:-1] if h[2]['st'] == 'ok' and side(h[0]) == side(no)]
+            if ok:
+                no, stage, f = ok[-1]
+        out[name] = {**f, 'rcept_no': no, 'stage': stage, 'carried': name != 'commit_alloc' and no != last,
+                     'stale': side(no) and name not in CONFIRM_SAFE}
+    return out
+
+
+def apply_fields(f: Dict, fields: Dict) -> Dict:
+    """facts 에서 비어 있는 값을 필드 단위 병합 결과로 채운다. stale 값은 채우지 않고 사유를 unknown 에 남긴다"""
+    slot = {'band': ('price', 'band'), 'sub': ('schedule', 'sub'), 'pay': ('schedule', 'pay'), 'offer_sh': ('offer', 'shares'),
+            'alloc': ('offer', 'alloc'), 'list_sh': ('mcap', 'sh')}
+    carried = {}
+    for name, (grp, key) in slot.items():
+        x = fields.get(name)
+        if not x or f[grp].get(key) is not None or x['st'] == 'conflict':
+            continue
+        label = FIELD_LABEL[name]
+        if x['stale']:
+            f['unknown'] = [u for u in f['unknown'] if u != label] + [f'{label}(확정 전 판본 값만 있음)']
+            continue
+        f[grp][key] = x['v']
+        carried[name] = x['rcept_no']
+        f['unknown'] = [u for u in f['unknown'] if u != label]
+    if 'list_sh' in carried:
+        sh, fixed, band = f['mcap']['sh'], f['price'].get('fixed'), f['price'].get('band')
+        f['mcap']['sh_src'] = f"앞 판본 {carried['list_sh']}"
+        f['mcap']['fixed'] = round(fixed * sh / 1e8, 1) if fixed else None
+    band, sh_b = f['price'].get('band'), f['mcap'].get('sh_band') or f['mcap'].get('sh')
+    if carried and band and sh_b and not f['mcap'].get('band'):
+        f['mcap']['band'] = [round(b * sh_b / 1e8, 1) for b in band]          # 밴드나 주식수를 앞 판본에서 채웠으면 밴드 시총도 채운다
+    f['carried'] = carried
+    return f
+
+
+def share_bridge(pre, list_sh, offer_sh, old_sale) -> Optional[Dict]:
+    """상장 예정 주식수 = 공모 전 주식수 + 신주. 구주매출은 이미 있는 주식을 파는 것이라 주식수를 늘리지 않는다.
+    {'pre', 'new', 'old', 'calc', 'gap', 'ok'} gap = 상장 예정 − (공모 전 + 신주): 상장주선인 의무인수 같은 소량(공모의 5% 안)이면 ok True,
+    gap 이 구주매출 수와 같으면 구주매출을 한 번 더 더한 것 → ok False, 그 밖(상장 전 전환, 행사)은 None = 대조 못 함"""
+    if not (pre and list_sh and offer_sh) or old_sale is None:
+        return None
+    new = offer_sh - old_sale
+    calc = pre + new
+    gap = list_sh - calc
+    tol = max(1.0, 0.05 * offer_sh)
+    ok = True if -1 <= gap <= tol else (False if old_sale > tol and abs(gap - old_sale) <= tol else None)
+    return {'pre': pre, 'new': new, 'old': old_sale, 'calc': calc, 'gap': gap, 'ok': ok}
+
+
+def old_sale_of(estk: Optional[Dict], offer_sh) -> Optional[float]:
+    """구주매출 주식수: 증권신고서 주요정보의 '매출인에 관한 사항' 합. 주요정보는 발행조건확정을 반영하지 않으므로
+    그 증권수량이 원문의 공모 주식수와 같을 때만 쓴다(구주매출이 아예 없으면 0)"""
+    if not estk:
+        return None
+    num = lambda v: filing.num(v) or 0                            # noqa: E731
+    old = sum(num(x.get('slstk')) for x in estk.get('매출인에관한사항') or [])
+    if not old:
+        return 0.0
+    cnt = sum(num(x.get('stkcnt')) for x in estk.get('증권의종류') or [])
+    return old if offer_sh and abs(cnt - offer_sh) <= 1 else None
 
 
 def _late_offer(pick: Dict, got: Dict) -> Optional[Dict]:
@@ -222,6 +440,11 @@ def facts(data: Dict, kind_offer: Optional[Dict] = None, fixed_filed: bool = Fal
     need('유통 가능 물량', fi.get('ratio'), not fi.get('conflict'))
     need('주주 구성', f['holders']['n'], hd.get('sum_ok') is not False)
     need('상장 예정 주식수', sh)
+    tot = hd.get('total') or {}
+    br = share_bridge(tot.get('pre') if filing._total_ok(tot) else None, sh, sec.get('shares'), old_sale_of(data.get('estk'), sec.get('shares')))
+    f['mcap']['bridge'] = br
+    if br and br['ok'] is False:
+        unknown.append('상장 예정 주식수(구주매출이 두 번 더해진 것으로 보임)')
     f['unknown'] = unknown
     return f
 
