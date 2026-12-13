@@ -4,6 +4,7 @@
   python3 collect.py            # 전부 (처음엔 상장 상세·신고서 원문을 받느라 10~20분)
   python3 collect.py --kind     # KIND 목록만
   python3 collect.py --dart     # DART 만 (--flow 수급, --etf ETF 편입, --fin 분기 실적·해외 유사기업, --hist 과거 IPO — 여럿 같이 줄 수 있다)
+  python3 collect.py --dart --hist --reparse --cached   # 파서를 고친 뒤: 받아 둔 목록과 원문으로 전부 다시 읽는다
 
 순서: KIND 예심·공모·신규상장 목록 → 일반 IPO 상장 상세(한 번만) → DART C001 목록 → 회사별 최신 신고서 원문 표·estkRs.
 범위(2026-12-01 사용자 결정): 국장 일반 IPO 만 — 스팩·스팩합병·이전상장·재상장 제외.
@@ -18,6 +19,7 @@ from datetime import date, datetime, timedelta
 import requests
 
 import dart_ipo
+import dart_sync
 import dash
 import db
 import filing
@@ -123,7 +125,8 @@ def targets(con):
     names = {}
     for r in con.execute('SELECT * FROM kind_listing WHERE list_date>=?', (YEAR_AGO.isoformat(),)):
         if is_ipo_listing(r):
-            names[kind.norm_name(r['name'])] = {'name': r['name'], 'since': r['list_date'], 'kind': 'listed'}
+            names[kind.norm_name(r['name'])] = {'name': r['name'], 'since': r['list_date'], 'kind': 'listed',
+                                                **({'code': r['isur_cd'] + '0'} if r['isur_cd'] else {})}
     for r in con.execute('SELECT * FROM kind_offer WHERE filed>=?', ((TODAY - timedelta(days=200)).isoformat(),)):
         if not kind.is_spac(r['name']):
             names.setdefault(kind.norm_name(r['name']), {'name': r['name'], 'since': r['filed'], 'kind': 'offer'})
@@ -150,93 +153,104 @@ def version_of(con, s, key, f) -> dict:
          'peers': pe.get('names'), 'peer_applied': pe.get('applied'),
          'est_last': ({'y': est['years'][-1]['y'], 'ni': (est.get('ni') or [None])[-1], 'op': (est.get('op') or [None])[-1]}
                       if est.get('years') and est.get('unit') else None),
-         'book_n': (r['book'] or {}).get('n')}
-    con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('ver', f['rcept_no'], json.dumps(v, ensure_ascii=False),
-                                                                       datetime.now().isoformat(timespec='seconds')))
+         'book_n': (r['book'] or {}).get('n'),
+         'list_sh': (r.get('list_sh') or {}).get('sh'),                       # 상장 예정 주식수(밴드 시총은 확정 전 판본의 값으로)
+         'offer_sh': ((r.get('offer') or {}).get('sec') or {}).get('shares')}
+    dart_sync.upsert_json(con, 'ver', f['rcept_no'], v)
     return v
 
 
+def dart_key():
+    """(인증키, 쓸 수 있는지). 키가 없어도 DART_FIXTURE_DIR 가 있으면 저장된 응답으로 돈다. 값은 어디에도 찍지 않는다"""
+    key = dash.env(dart_ipo.KEY_ENV)
+    if key:
+        return key, True
+    if dart_ipo.fixture_dir():
+        log(f'{dart_ipo.KEY_ENV} 없음: {dart_ipo.FIXTURE_ENV} 의 저장된 응답으로 돈다')
+        return 'fixture', True
+    log(f'{dart_ipo.KEY_ENV} 없음: DART 건너뜀 (.env 에 {dart_ipo.KEY_ENV}=... 를 넣거나 {dart_ipo.FIXTURE_ENV} 로 픽스처 폴더를 준다)')
+    return None, False
+
+
+def kind_offer_of(con, name):
+    r = con.execute('SELECT * FROM kind_offer WHERE name=? ORDER BY filed DESC LIMIT 1', (name,)).fetchone()
+    return dict(r) if r else None
+
+
 def collect_dart(con):
-    key = dash.env('DART_API_KEY')
-    if not key:
-        log('DART_API_KEY 없음 — DART 건너뜀')
+    """DART 지분증권 증권신고서 자동 수집(순서와 규칙은 dart_sync.py 머리글).
+    목록(겹쳐 받기) → 접수번호로 한 번씩 저장 → 회사 잇기 → 정정본 우선으로 문서 고르기 → 원문 읽기 → 내용이 바뀐 때만 반영"""
+    key, ok = dart_key()
+    if not ok:
+        note(con, 'dart_list', False, 0, f'{dart_ipo.KEY_ENV} 없음')
         return
+    reparse = '--reparse' in sys.argv
     s = requests.Session()
     start = YEAR_AGO - timedelta(days=200)        # 1년 전 상장 종목의 신고서(상장 2~5개월 전)까지
     have = con.execute('SELECT max(rcept_dt) d FROM dart_filing').fetchone()['d']
-    frm = start if not have else min(datetime.strptime(have, '%Y%m%d').date() - timedelta(days=7), TODAY)
-    rows = dart_ipo.list_c001(s, key, max(frm, start), TODAY, log=log)
-    for r in rows:
-        con.execute('INSERT OR REPLACE INTO dart_filing VALUES (?,?,?,?,?,?,?,?)',
-                    (r['rcept_no'], r['rcept_dt'], r['corp_code'], r['corp_name'], r.get('stock_code') or '', r['corp_cls'],
-                     r['report_nm'], r.get('flr_nm', '')))
-    con.commit()
-    log(f'DART C001 {len(rows)}건 저장')
-    note(con, 'dart_list', True, len(rows))
+    stop = None
+    if '--cached' in sys.argv:                    # 목록과 요약은 받아 둔 것으로(파서를 고친 뒤 다시 읽을 때). 원문은 캐시에 없는 것만 받는다
+        log('DART 목록 건너뜀(--cached)')
+    else:
+        try:
+            rows = dart_ipo.list_c001(s, key, dart_sync.list_from(have, start, TODAY), TODAY, log=log)
+            n = dart_sync.upsert_filings(con, rows)
+            log(f"DART C001 {len(rows)}건: 새로 {n['new']}, 바뀜 {n['changed']}, 그대로 {n['same']}")
+            note(con, 'dart_list', True, len(rows), f"new {n['new']} changed {n['changed']}")
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
+            stop = e                               # 키 문제, 요청 제한: 목록은 받아 둔 것으로, 원문도 캐시에 있는 것만
+            log(f'DART 목록 멈춤: {e}')
+            note(con, 'dart_list', False, 0, str(e))
 
     want = targets(con)
-    by_name = {}
-    for r in con.execute('SELECT corp_code, corp_name, max(rcept_dt) d FROM dart_filing GROUP BY corp_code'):
-        by_name.setdefault(kind.norm_name(r['corp_name']), r['corp_code'])
-    matched = miss = parsed = 0
+    found = dart_sync.match_corp(con, want, kind.norm_name)
+    wrote = parsed = 0
     for nn, t in want.items():
-        cc = by_name.get(nn)
-        if not cc:
-            miss += 1
+        if nn not in found:
             continue
-        matched += 1
-        con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('corp', nn, json.dumps({'corp_code': cc, **t}, ensure_ascii=False),
-                                                                           datetime.now().isoformat(timespec='seconds')))
+        cc = found[nn]['corp_code']
+        dart_sync.upsert_json(con, 'corp', nn, {'corp_code': cc, **t})
         fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,))]
         for f in fl:
             st = dart_ipo.stage_of(f['report_nm'])
             if st in ('확정', '철회', '신고서'):
                 mark_seen(con, 'filing', f['rcept_no'], {'name': t['name'], 'stage': st, 'title': f['report_nm'], 'dt': f['rcept_dt']})
-        # 읽을 문서(2단계): 전문 = 마지막 투자설명서·정정·신고서(첨부 정정 제외), 확정 = 마지막 [발행조건확정],
-        # 실적 = 마지막 증권발행실적보고서, 판본 = 신고서·기재정정·확정 전부(정정 이력 비교용). 철회 이후 다시 낸 회사도 마지막 것 기준
-        stg = lambda f: dart_ipo.stage_of(f['report_nm'])   # noqa: E731
-        full = [f for f in fl if stg(f) in ('투자설명서', '정정', '신고서') and '첨부' not in f['report_nm']] or \
-               [f for f in fl if stg(f) in ('투자설명서', '정정', '신고서')]
-        fix = [f for f in fl if stg(f) == '확정']
-        res = [f for f in fl if stg(f) == '발행실적']
-        vers = [f for f in fl if stg(f) in ('신고서', '정정', '확정') and '첨부' not in f['report_nm']]
-        if not full and not fix:
+        # 이미 상장한 회사는 상장일까지의 신고서만(상장 뒤 유상증자 신고서가 IPO 신고서 자리를 차지하지 않게)
+        pk = dart_sync.pick_docs(fl, upto=t['since'].replace('-', '') if t.get('kind') == 'listed' else None)
+        pick, vers, sig = pk['pick'], pk['vers'], pk['sig']
+        if not pick['full'] and not pick['fix']:
             continue
-        pick = {'full': full[-1] if full else None, 'fix': fix[-1] if fix else None, 'res': res[-1] if res else None}
-        sig = '|'.join(f['rcept_no'] for f in [*pick.values(), *vers] if f)
         old = con.execute("SELECT data FROM kind_detail WHERE kind='filing' AND key=?", (cc,)).fetchone()
-        if old and json.loads(old['data']).get('sig') == sig and '--reparse' not in sys.argv:
+        old = json.loads(old['data']) if old else None
+        if old and old.get('sig') == sig and not reparse:
             continue                                  # --reparse: 파서를 고친 뒤 받아 둔 원문(.cache/dart)을 다시 읽는다
         try:
             got = {k: filing.read(dart_ipo.document(s, key, f['rcept_no'])) for k, f in pick.items() if f and k != 'res'}
             result = filing.result_report(filing.tables(dart_ipo.document(s, key, pick['res']['rcept_no']))) if pick['res'] else {}
             versions = [version_of(con, s, key, f) for f in vers]
-            ek = dart_ipo.estk(s, key, cc, datetime.strptime(fl[0]['rcept_dt'], '%Y%m%d').date(), TODAY)
-        except Exception as e:  # noqa: BLE001 — 한 회사가 실패해도 나머지는 계속
-            log(f'  {t["name"]} 원문/요약 실패: {e}')
+            if stop or '--cached' in sys.argv:
+                ek_last = (old or {}).get('estk')     # 새로 못 부르는 회차: 요약은 전에 받은 것 그대로
+            else:
+                ek = dart_ipo.estk(s, key, cc, datetime.strptime(fl[0]['rcept_dt'], '%Y%m%d').date(), TODAY)
+                ek_last = ek[-1] if ek else None
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
+            stop = e
+            log(f'  {t["name"]}: {e} (받아 둔 것만 계속)')
             continue
-        main_k = 'full' if 'full' in got else 'fix'
-        # 공모가 식은 둘 중 늦은 문서(확정이 전문보다 늦으면 확정), 수요예측은 전문에 없으면 확정에서
-        late = 'fix' if 'fix' in got and (main_k == 'fix' or pick['fix']['rcept_no'] > pick['full']['rcept_no']) else main_k
-        g = got[main_k]
-        data = {'rcept_no': pick[late]['rcept_no'], 'stage': stg(pick[late]), 'title': pick[late]['report_nm'], 'rcept_dt': pick[late]['rcept_dt'],
-                'full_rcept': pick['full']['rcept_no'] if pick['full'] else None, 'sig': sig,
-                'formula': got[late]['formula'] or g['formula'],
-                'book': g['book'] or (got.get('fix') or {}).get('book'),
-                'float': g['float'] or (got.get('fix') or {}).get('float'),
-                'peers': g['peers'] or (got.get('fix') or {}).get('peers'), 'calc': g['calc'], 'est': g['est'], 'ladder': g['ladder'],
-                'major': g.get('major') or (got.get('fix') or {}).get('major'),
-                'holders': g.get('holders') or (got.get('fix') or {}).get('holders'),     # 주주별 보유·매각제한(2026-12-03)
-                'issues': g.get('issues') or (got.get('fix') or {}).get('issues'),        # 증자 내역 → 평단
-                'result': result, 'result_rcept': pick['res']['rcept_no'] if pick['res'] else None,
-                'versions': versions, 'estk': ek[-1] if ek else None}
-        con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('filing', cc, json.dumps(data, ensure_ascii=False),
-                                                                           datetime.now().isoformat(timespec='seconds')))
+        except Exception as e:  # noqa: BLE001 한 회사가 실패해도 나머지는 계속
+            log(f'  {t["name"]} 원문/요약 실패: {dart_ipo.mask(e)}')
+            continue
+        ko = kind_offer_of(con, t['name'])
+        if t.get('kind') == 'listed':                 # 상장한 회사는 공모 일정 목록에서 빠진다 → 상장일은 KIND 상장 목록의 날짜로
+            ko = {**(ko or {}), 'list_date': (ko or {}).get('list_date') or t['since']}
+        data = dart_sync.assemble(pick, got, result, versions, ek_last, sig, ko)
+        wrote += dart_sync.upsert_json(con, 'filing', cc, data)
         con.commit()
         parsed += 1
     con.commit()
-    log(f'DART 회사 잇기 {matched}/{len(want)} (못 찾음 {miss}), 원문 새로 읽음 {parsed}')
-    note(con, 'dart_docs', True, parsed, f'match {matched}/{len(want)}')
+    st = dart_ipo.stats()
+    log(f'DART 회사 잇기 {len(found)}/{len(want)} (못 찾음 {len(want) - len(found)}), 원문 읽음 {parsed}, 내용이 바뀐 회사 {wrote}, 호출 {st["calls"]}번(재시도 {st["retries"]})')
+    note(con, 'dart_docs', not stop, parsed, f'match {len(found)}/{len(want)} wrote {wrote}' + (f' stop {stop}' if stop else ''))
 
 
 def listed_codes(con):
@@ -292,8 +306,9 @@ def collect_hist(con):
     k = kind.Kind(log=log)
     now = datetime.now().isoformat(timespec='seconds')
     # 1) KIND 신규상장 목록: 해마다 한 번 (1년 전 경계에 걸친 해는 매번)
+    cached = '--cached' in sys.argv            # 받아 둔 것만으로 다시 읽을 때: KIND 는 부르지 않는다
     y0 = HIST_FROM
-    while y0 < YEAR_AGO:
+    while y0 < YEAR_AGO and not cached:
         y1 = min(date(y0.year, 12, 31), YEAR_AGO - timedelta(days=1))
         done = con.execute("SELECT 1 FROM kind_detail WHERE kind='hist_list' AND key=?", (y0.isoformat(),)).fetchone()
         if not done:
@@ -312,7 +327,7 @@ def collect_hist(con):
     # 2) KIND 상장 상세(청약 경쟁률·유통 가능·배정): 없는 것만
     n = 0
     for r in hist:
-        if not r['isur_cd']:
+        if not r['isur_cd'] or cached:
             continue
         key = f"{r['isur_cd']}|{r['bz_no']}"
         if con.execute("SELECT 1 FROM kind_detail WHERE kind='listed' AND key=?", (key,)).fetchone():
@@ -330,14 +345,13 @@ def collect_hist(con):
             log(f'  KIND 상세 {n}건…')
     log(f'과거 일반 IPO {len(hist)}곳 · KIND 상세 새로 {n}건')
     # 3) DART C001 목록: 과거 구간(한 번)
-    key = dash.env('DART_API_KEY')
+    key, ok = dart_key()
+    if not ok:
+        return
     s = requests.Session()
-    if not con.execute("SELECT 1 FROM kind_detail WHERE kind='hist_dart' AND key='list'").fetchone():
+    if not con.execute("SELECT 1 FROM kind_detail WHERE kind='hist_dart' AND key='list'").fetchone() and '--cached' not in sys.argv:
         rows = dart_ipo.list_c001(s, key, HIST_FROM - timedelta(days=200), YEAR_AGO - timedelta(days=190), log=log)
-        for r in rows:
-            con.execute('INSERT OR IGNORE INTO dart_filing VALUES (?,?,?,?,?,?,?,?)',
-                        (r['rcept_no'], r['rcept_dt'], r['corp_code'], r['corp_name'], r.get('stock_code') or '', r['corp_cls'],
-                         r['report_nm'], r.get('flr_nm', '')))
+        dart_sync.upsert_filings(con, rows)
         con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('hist_dart', 'list', str(len(rows)), now))
         con.commit()
         log(f'DART C001 과거 {len(rows)}건')
@@ -358,35 +372,22 @@ def collect_hist(con):
         if con.execute("SELECT 1 FROM kind_detail WHERE kind='filing' AND key=?", (cc,)).fetchone() and '--reparse' not in sys.argv:
             continue
         ld = r['list_date'].replace('-', '')
-        fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? AND rcept_dt<=? ORDER BY rcept_no', (cc, ld))]
-        stg = lambda f: dart_ipo.stage_of(f['report_nm'])   # noqa: E731
-        full = [f for f in fl if stg(f) in ('투자설명서', '정정', '신고서') and '첨부' not in f['report_nm']]
-        fix = [f for f in fl if stg(f) == '확정']
-        res = [f for f in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,)) if stg(f) == '발행실적']
-        if not full and not fix:
+        fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,))]
+        pick = dart_sync.pick_docs(fl, upto=ld)['pick']          # 전문과 확정은 상장일 앞의 것만, 실적보고서는 그 뒤 것도
+        if not pick['full'] and not pick['fix']:
             continue
-        pick = {'full': full[-1] if full else None, 'fix': fix[-1] if fix else None}
         try:
-            got = {kk: filing.read(dart_ipo.document(s, key, f['rcept_no'])) for kk, f in pick.items() if f}
-            result = filing.result_report(filing.tables(dart_ipo.document(s, key, res[-1]['rcept_no']))) if res else {}
+            got = {kk: filing.read(dart_ipo.document(s, key, f['rcept_no'])) for kk, f in pick.items() if f and kk != 'res'}
+            result = filing.result_report(filing.tables(dart_ipo.document(s, key, pick['res']['rcept_no']))) if pick['res'] else {}
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
+            log(f'  과거 원문 멈춤: {e}')
+            break
         except Exception as e:  # noqa: BLE001
-            log(f'  {r["name"]} 원문 실패: {e}')
+            log(f'  {r["name"]} 원문 실패: {dart_ipo.mask(e)}')
             continue
-        main_k = 'full' if 'full' in got else 'fix'
-        late = 'fix' if 'fix' in got and (main_k == 'fix' or pick['fix']['rcept_no'] > pick['full']['rcept_no']) else main_k
-        g = got[main_k]
-        data = {'rcept_no': pick[late]['rcept_no'], 'stage': stg(pick[late]), 'title': pick[late]['report_nm'], 'rcept_dt': pick[late]['rcept_dt'],
-                'full_rcept': pick['full']['rcept_no'] if pick['full'] else None, 'sig': 'hist', 'hist': True,
-                'formula': got[late]['formula'] or g['formula'],
-                'book': g['book'] or (got.get('fix') or {}).get('book'),
-                'float': g['float'] or (got.get('fix') or {}).get('float'),
-                'peers': g['peers'] or (got.get('fix') or {}).get('peers'), 'calc': g['calc'], 'est': g['est'], 'ladder': g['ladder'],
-                'major': g.get('major') or (got.get('fix') or {}).get('major'),
-                'holders': g.get('holders') or (got.get('fix') or {}).get('holders'),     # 주주별 보유·매각제한(2026-12-03)
-                'issues': g.get('issues') or (got.get('fix') or {}).get('issues'),        # 증자 내역 → 평단
-                'result': result, 'result_rcept': res[-1]['rcept_no'] if res else None, 'versions': [], 'estk': None}
-        con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('filing', cc, json.dumps(data, ensure_ascii=False),
-                                                                           datetime.now().isoformat(timespec='seconds')))
+        data = dart_sync.assemble(pick, got, result, [], None, 'hist', {'list_date': r['list_date'], 'price': r['price']},
+                                  extra={'hist': True})
+        dart_sync.upsert_json(con, 'filing', cc, data)
         con.commit()
         parsed += 1
         if parsed % 20 == 0:

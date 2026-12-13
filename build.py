@@ -18,7 +18,7 @@ import re
 import statistics
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 import dash
 import db
@@ -157,6 +157,36 @@ def formula_view(f):
             'rcept_no': f.get('rcept_no'), 'title': f.get('title'), 'rcept_dt': f.get('rcept_dt')}
 
 
+def commit_view(fl) -> Dict:
+    """의무보유 확약 비율 두 가지를 이름을 나눠 준다(2026-12-13 전에는 신청 단계 값 하나를 '확약' 으로만 보여 배정 값과 헷갈렸다).
+      commit        수요예측 신청 수량 기준(신고서 '의무보유 확약기간별 수요예측 참여내역', 국내 + 외국 전체). 못 읽으면 None
+      commit_alloc  기관 배정 수량 기준(증권발행실적보고서 확약 기간별 배정) = 1 − 미확약 ÷ 계. 보고서가 아직 없으면 None"""
+    book, res = (fl or {}).get('book') or {}, (fl or {}).get('result') or {}
+    ok = book.get('commit_ok')
+    return {'commit': book.get('commit') if ok is not False else None, 'commit_src': book.get('commit_src'),
+            'commit_chk': ok is False or (bool(book) and book.get('commit') is None),          # 표를 못 읽었거나 원문 줄이 안 맞음 → 화면에 '확인 안 됨'
+            'commit_alloc': res.get('lock_commit') if res.get('lock_ok') is not False else None}
+
+
+def mcap_view(fl, fv, band, price) -> Dict:
+    """상장 전 시가총액 = 공모가 × 상장 예정 주식수(공모 후 발행주식 총수).
+    2026-12-13 전에는 공모가 산정표의 '적용 주식수'(주식매수선택권 같은 희석 주식 포함, 확정 전 공모 주식수 기준)를 곱해
+    다비오 892.6억(바른 값 840.1억), 인터엑스 1,130.0억(1,120.4억)으로 크게 나왔다.
+      sh      상장 예정 주식수(마지막 문서), sh_src 그 출처. 신고서에서 못 읽으면 적용 주식수로 대신하고 sh_src 에 그렇게 적는다
+      mc_band 밴드 × 확정 전 마지막 판본의 상장 예정 주식수(확정 때 공모 주식수가 바뀌면 달라진다. 없으면 sh)
+      mc_dil  희석 주식까지 넣은 값(공모가 × 적용 주식수): 참고용"""
+    ls = (fl or {}).get('list_sh') or {}
+    sh_dil = fv.get('shares') if fv else None
+    sh, src = ls.get('sh'), ls.get('src')
+    if not sh and sh_dil:
+        sh, src = sh_dil, '공모가 산정표 적용 주식수(희석 포함)'
+    sh_band = next((v.get('list_sh') for v in reversed((fl or {}).get('versions') or []) if v.get('stage') != '확정' and v.get('list_sh')), None) or sh
+    return {'sh': sh, 'sh_src': src, 'sh_dil': sh_dil,
+            'mc_band': [round(band[0] * sh_band / 1e8, 1), round(band[1] * sh_band / 1e8, 1)] if band and sh_band else None,
+            'mc_fixed': round(price * sh / 1e8, 1) if price and sh else None,
+            'mc_dil': round(price * sh_dil / 1e8, 1) if price and sh_dil else None}
+
+
 def add_period(d0: str, n: int, unit: str) -> Optional[str]:
     """상장일 + n일/개월/년 (달력 기준, 달 끝은 그 달 마지막 날로)"""
     if not d0:
@@ -224,14 +254,18 @@ def doc_view(fl, det=None, ld=None, price=None, tv20=None, listed_sh=None):
     lock = res.get('lock') or {}
     lk = []
     for k, v in lock.items():
-        m = re.fullmatch(r'(\d+)(일|개월)확약', k)
+        m = re.fullmatch(r'(\d+)(일|주|개월|년)확약', k)
         if m and v:
-            d = add_period(ld, int(m.group(1)), m.group(2)) if ld else None
+            n_, u_ = (int(m.group(1)) * 7, '일') if m.group(2) == '주' else (int(m.group(1)), m.group(2))
+            d = add_period(ld, n_, u_) if ld else None
             val = v * price / 1e8 if price else None
             lk.append({'k': f'{m.group(1)}{m.group(2)}', 'd': d, 'sh': v, 'val': round(val, 1) if val else None,
                        'days': round(val / tv20, 1) if val and tv20 else None})
     view['lock'] = sorted(lk, key=lambda x: x['d'] or '') or None
     view['lock_total'] = lock.get('계') or lock.get('합계')
+    view['lock_free'] = lock.get('미확약')                 # 기관 배정 중 미확약 주식수
+    view['lock_commit'] = res.get('lock_commit')           # 배정 기준 확약 비율 = 1 − 미확약 ÷ 계
+    view['lock_ok'] = res.get('lock_ok')                   # 기간별 + 미확약 = 계 (False 면 표를 잘못 읽었거나 원문이 안 맞는다)
     # 정정 이력: 판본마다 밴드·평가가액·배수·할인율·마지막 추정 순이익·유사기업 바뀐 것
     vs, last_peers = [], None
     for v in fl.get('versions') or []:
@@ -282,8 +316,8 @@ def holder_view(fl, ld, price, listed_sh, tv20):
     rounds = (fl or {}).get('issues') or []
     rows = []
     for r in h['rows']:
-        if re.search(r'공모주주|공모주식|^-$', r['n']) or not r['post']:
-            continue
+        if r.get('pub') or re.search(r'공모주주|공모주식|^-$', r['n']) or not r['post']:
+            continue                                   # 공모로 새로 들어오는 주주(신주모집, 구주매출 줄)는 주주 목록에서 뺀다
         tr = []
         if r['free']:
             tr.append({'sh': r['free'], 'm': 0, 'lab': '상장일', 'd': ld})
@@ -296,8 +330,12 @@ def holder_view(fl, ld, price, listed_sh, tv20):
                      'mult': round(price / ac['v'], 2) if ac and price else None})
     rows.sort(key=lambda z: -z['post'])
     rp = [{'d': r['d'], 'kind': r['kind'], 'qty': r['qty'], 'price': r['price'], 'adj': r['adj'], 'who': r['who']} for r in rounds if r.get('adj')]
+    tot = (h.get('total') or {}).get('post')
+    pub = h.get('pub_post') or 0
     return {'rows': rows, 'rounds': rp or None, 'ok': sum(z['ok'] for z in rows), 'n': len(rows),
-            'n_avg': sum(1 for z in rows if z['avg'])}
+            'n_avg': sum(1 for z in rows if z['avg']),
+            # 합계 대조: 읽은 주주 줄의 공모 후 보유 합(공모주주 포함) = 표의 '합계' 줄. 안 맞으면 화면에 '확인 안 됨' 으로 보인다
+            'sum': sum(z['post'] for z in rows), 'pub': pub or None, 'total': tot, 'sum_ok': h.get('sum_ok')}
 
 
 def build_listed(con, now, ranks, asof):
@@ -350,9 +388,11 @@ def build_listed(con, now, ranks, asof):
             'fret': round(first[1] / r['price'] - 1, 4) if first and first[1] else None,
             'p': cl, 'ch': None, 'mc': round(mc, 1) if mc else None, 'qd': qd,   # p·ch·mc 이름은 util.js 장중 시세 덧입히기 규칙(화면에서 p·mc 를 지금 값으로)
             'ret': round(cl / r['price'] - 1, 4) if cl else None,
-            'sub': ratio_of(det.get('청약경쟁률')), 'inst': inst, 'nbb': book.get('n'), 'commit': book.get('commit'),
+            'sub': ratio_of(det.get('청약경쟁률')), 'inst': inst, 'nbb': book.get('n'),
+            **commit_view(fl),
             'float': round(float_sh / listed_sh, 4) if float_sh and listed_sh else (fl or {}).get('float'),
             'float_src': 'KIND' if float_sh else ('신고서' if (fl or {}).get('float') else None),
+            'float_chk': bool(((fl or {}).get('float_info') or {}).get('conflict')) and not float_sh,   # 신고서 표와 문장이 서로 다름
             'old': round(old / tot, 4) if old and tot else 0 if tot else None,
             'band': fv.get('band') if fv else None, 'bpos': band_pos(r['price'], fv.get('band') if fv else None),
             'fm': fv, 'fair_mc': fv.get('fair_mc') if fv else None,
@@ -423,8 +463,9 @@ def build_pipeline(con, listed_names):
         else:
             stage = '예심 청구'
         band = fv.get('band') if fv else None
-        sh = fv.get('shares') if fv else None
         price = (of or {}).get('price') or (fv or {}).get('fixed')
+        mc = mcap_view(fl, fv, band, price)
+        sh = mc['sh']
         book = (fl or {}).get('book') or {}
         approved = rv['result_date'] if rv and '승인' in (rv['status'] or '') else None
         out.append({
@@ -436,11 +477,13 @@ def build_pipeline(con, listed_names):
             'bb': [of['bb_from'], of['bb_to']] if of and of['bb_from'] else None,
             'subs': subs, 'pay': (of or {}).get('pay_date') or (pay[0] if pay else None), 'src': 'KIND' if of else ('DART' if dart_filed else 'KIND 예심'),
             'ld': of['list_date'] if of else None, 'price': price, 'amt_m': (of or {}).get('amount_m'),
-            'band': band, 'sh': sh,
-            'mc_band': [round(band[0] * sh / 1e8, 1), round(band[1] * sh / 1e8, 1)] if band and sh else None,
-            'mc_fixed': round(price * sh / 1e8, 1) if price and sh else None,
+            'band': band, 'sh': sh, 'sh_src': mc['sh_src'], 'sh_dil': mc['sh_dil'],
+            'mc_band': mc['mc_band'], 'mc_fixed': mc['mc_fixed'], 'mc_dil': mc['mc_dil'],
             'fm': fv, 'fair_mc': fv.get('fair_mc') if fv else None,
-            'nbb': book.get('n'), 'inst': book.get('inst_ratio'), 'commit': book.get('commit'), 'float': (fl or {}).get('float'),
+            'nbb': book.get('n'), 'inst': book.get('inst_ratio'), **commit_view(fl), 'float': (fl or {}).get('float'),
+            'float_src': ((fl or {}).get('float_info') or {}).get('src'),
+            'float_chk': bool(((fl or {}).get('float_info') or {}).get('conflict')),
+            'unknown': ((fl or {}).get('facts') or {}).get('unknown') or None,
             'corp': cc, 'doc': doc_view(fl, None, of['list_date'] if of else None, price, None, sh),
         })
     out.sort(key=lambda x: (x['stage'] == '철회', -x['si'], x['ld'] or x['filed'] or x['req'] or ''))

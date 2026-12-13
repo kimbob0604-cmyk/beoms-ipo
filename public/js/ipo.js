@@ -18,6 +18,10 @@
   // ---------- 포맷 ----------
   const pctB = (v, nd = 1) => (v == null ? '<span class="muted">–</span>' : `<b class="${U.cls(v)}">${U.pct(v, nd)}</b>`);
   const pctP = (v, nd = 1) => (v == null ? '<span class="muted">–</span>' : `${(v * 100).toFixed(nd)}%`);
+  // 의무보유 확약: 앞 = 수요예측 신청 수량 기준(신고서), 작은 글씨 = 기관 배정 수량 기준(실적보고서). 표를 못 읽은 곳은 값 대신 '확인 필요'
+  const commitCell = x => `${x.commit_chk ? '<small class="muted" title="신고서 확약 표를 읽지 못했거나 표의 줄 합이 맞지 않는다">확인 필요</small>' : pctP(x.commit)}${x.commit_alloc != null ? ` <small title="기관 배정 수량 중 확약(증권발행실적보고서)">배정 ${(x.commit_alloc * 100).toFixed(1)}%</small>` : ''}`;
+  const commitText = x => `${x.commit_chk ? '확인 필요' : `신청 ${pctP(x.commit)}`}${x.commit_alloc != null ? `, 배정 ${(x.commit_alloc * 100).toFixed(1)}%` : ''}`;
+  const chk = (on, why) => (on ? ` <small class="ipo-k bad" title="${why}">확인 필요</small>` : '');
   const ratio = v => (v == null ? '<span class="muted">–</span>' : `${v >= 100 ? Math.round(v).toLocaleString('ko-KR') : v.toFixed(v < 10 ? 2 : 1)}:1`);
   const eok = v => (v == null ? '<span class="muted">–</span>' : U.eok(v));
   const won = v => (v == null ? '–' : `${Math.round(v).toLocaleString('ko-KR')}원`);
@@ -55,7 +59,7 @@
       ${items}
       <div>주당 평가가액 <b>${won(fm.per_share)}</b> × 주식수 ${fm.shares ? `${Math.round(fm.shares).toLocaleString('ko-KR')}주` : '–'}
         = 할인 전 평가 시총 <b>${eok(fm.fair_mc)}</b>${vs}</div>
-      <div>희망 공모가 밴드 ${band}${fm.fixed ? ` → 확정 <b>${won(fm.fixed)}</b>` : ''}${fm.band && fm.shares ? ` (밴드 시총 ${U.eok(fm.band[0] * fm.shares / 1e8)} ~ ${U.eok(fm.band[1] * fm.shares / 1e8)})` : ''}</div>
+      <div>희망 공모가 밴드 ${band}${fm.fixed ? ` → 확정 <b>${won(fm.fixed)}</b>` : ''}${fm.band && fm.shares ? ` <small class="muted">(식의 적용 주식수로는 ${U.eok(fm.band[0] * fm.shares / 1e8)} ~ ${U.eok(fm.band[1] * fm.shares / 1e8)}, 희석 주식 포함)</small>` : ''}</div>
       <div class="muted">출처: <a href="${dartUrl(fm.rcept_no)}" target="_blank" rel="noopener">${U.esc(fm.title || '')} (${U.esc(fm.rcept_dt || '')})</a></div>
     </div>`;
   }
@@ -117,7 +121,7 @@
         <tbody>${lrows}${krows}</tbody></table></div>
         ${d.rest ? `<p class="ipo-note">표의 마지막 시점 뒤에도 묶인 물량: ${shK(d.rest.sh)} (상장 주식의 ${(d.rest.pct * 100).toFixed(1)}%) — 신고서 사다리에 해제 시점이 안 적혀 있다(보통 최대주주 2.5~3년).</p>` : ''}
         ${d.opt && d.opt.sh > 0 ? `<p class="ipo-note">잠재 주식(주식매수선택권·신주인수권): ${shK(d.opt.sh)} — 상장 주식의 ${(d.opt.pct * 100).toFixed(1)}%</p>` : ''}
-        ${d.lock_total ? `<p class="ipo-note">기관 배정 ${shK(d.lock_total)} 중 확약 ${shK((d.lock || []).reduce((a, r) => a + r.sh, 0))}. 신고서 사다리의 상장일 유통 가능에는 기관 배정분이 다 들어 있어, 확약 물량은 해제일 전까지 실제로는 묶여 있다.</p>` : ''}`);
+        ${d.lock_total ? `<p class="ipo-note">기관 배정 ${shK(d.lock_total)} 중 확약 ${shK((d.lock || []).reduce((a, r) => a + r.sh, 0))}${d.lock_commit != null ? ` (배정 기준 ${(d.lock_commit * 100).toFixed(1)}%)` : ''}${d.lock_free != null ? `, 미확약 ${shK(d.lock_free)}` : ''}.${d.lock_ok === false ? ' 기간별 수량과 합계가 맞지 않아 확인이 필요하다.' : ''} 신고서 사다리의 상장일 유통 가능에는 기관 배정분이 다 들어 있어, 확약 물량은 해제일 전까지 실제로는 묶여 있다.</p>` : ''}`);
     }
     // 주주별 물량 (2026-12-03): 보유·평단·지금 주가 대비·풀리는 순서
     if (d.holders && d.holders.rows.length) out.push(holdersHtml(d.holders, x.p, today));
@@ -157,6 +161,7 @@
       <div class="tbl-wrap"><table class="tbl ipo-hold" data-nosort><thead>${head}</thead><tbody>${top.map(row).join('')}</tbody></table></div>
       ${rest.length ? `<details><summary class="muted small">나머지 ${rest.length}명</summary><div class="tbl-wrap"><table class="tbl ipo-hold" data-nosort><tbody>${rest.map(row).join('')}</tbody></table></div></details>` : ''}
       <p class="ipo-note ipo-leg">${legend}${h.ok < h.n ? ` · <span class="down">붉은 줄 = 보유와 풀리는 물량 합이 안 맞음(${h.n - h.ok}명, 원문 확인)</span>` : ''}</p>
+      ${h.total ? `<p class="ipo-note">합계 대조: 주주 ${Math.round(h.sum).toLocaleString('ko-KR')}주${h.pub ? ` + 공모주주 ${Math.round(h.pub).toLocaleString('ko-KR')}주` : ''} = ${Math.round(h.sum + (h.pub || 0)).toLocaleString('ko-KR')}주, 신고서 표의 합계 ${Math.round(h.total).toLocaleString('ko-KR')}주. ${h.sum_ok === true ? '맞음' : h.sum_ok === false ? '<span class="down">안 맞음(원문 확인 필요)</span>' : '합계 줄을 읽지 못해 대조하지 못함'}</p>` : ''}
       ${rounds ? `<details><summary class="muted small">증자 내역 — 지금 주식 기준 발행가(평단 계산에 쓴 값)</summary><div class="ipo-eq">${rounds}</div></details>` : ''}`;
   }
 
@@ -328,7 +333,7 @@
         <td class="num">${eok(x.omc)} → <b>${eok(x.mc)}</b></td>
         <td class="num">${pctB(r)}</td>
         <td class="num">${pctB(x.fret)}</td>
-        ${compact ? '' : `<td class="num">${ratio(x.inst)}</td><td class="num">${ratio(x.sub)}</td><td class="num">${pctP(x.commit)}</td><td class="num">${pctP(x.float)}</td>`}
+        ${compact ? '' : `<td class="num">${ratio(x.inst)}</td><td class="num">${ratio(x.sub)}</td><td class="num">${commitCell(x)}</td><td class="num">${pctP(x.float)}</td>`}
         <td>${bpos(x.bpos)}</td>
         ${compact ? '' : `<td class="num">${eok(x.fair_mc)}${x.fair_mc && x.mc ? ` <small>${(x.mc / x.fair_mc * 100).toFixed(0)}%</small>` : ''}</td>
         <td class="num">${tgCell(x)}</td><td class="num">${porCell(x)}</td>`}
@@ -365,8 +370,8 @@
   // ---------- 상장 1년 ----------
   const COLS = [['n', '종목'], ['sec', '섹터'], ['ld', '상장일'], ['mc', '공모 → 지금 시총'], ['ret', '공모가 대비'], ['fret', '첫날'], ['inst', '기관 경쟁률'],
     ['sub', '청약 경쟁률'], ['commit', '확약'], ['float', '상장일 유통'], ['bpos', '밴드'], ['fair_mc', '주관사 평가 시총'], ['tgt', '목표 시총 · 여력'], ['por', 'POR'], ['rank', '시장 내 순위'], ['', '시총 흐름']];
-  const TIPS = { inst: '수요예측 신청 수량 ÷ 기관 배정 주식수 ([발행조건확정] 신고서로 계산)', commit: '수요예측 신청 수량 중 의무보유 확약 비율(국내 기관)',
-    float: '상장일 유통가능 주식 ÷ 상장 주식 (KIND, 없으면 신고서 문장)', fair_mc: '신고서 할인 전 주당 평가가액 × 공모 후 주식수. 옆 % = 지금 시총 ÷ 이 값',
+  const TIPS = { inst: '수요예측 신청 수량 ÷ 기관 배정 주식수 ([발행조건확정] 신고서로 계산)', commit: '앞 숫자 = 수요예측 신청 수량 중 의무보유 확약 비율(국내와 외국 기관 전체, 신고서). 작은 글씨 배정 = 기관이 실제 배정받은 수량 중 확약 비율(증권발행실적보고서). 정렬은 신청 기준',
+    float: '상장일 유통가능 주식 ÷ 상장 주식 (KIND, 없으면 신고서의 주주별 매각제한 표)', fair_mc: '신고서 할인 전 주당 평가가액 × 공모 후 주식수. 옆 % = 지금 시총 ÷ 이 값',
     rank: '시장(코스피·코스닥) 보통주 시총 순위. 지수 신규상장 특례 문턱: 코스피200 50위 · 코스닥150 30위',
     tgt: '기본 목표(12개월) = 지금 유사기업 PER × 신고서 추정 이익 × 달성률 (실적 기준 회사는 최근 4개 분기 이익). 옆 % = 지금 시총 대비 여력. * = 이 브라우저에서 칸을 바꾼 값',
     por: 'POR = 지금 시총 ÷ 영업이익 — 내년 추정 영업이익 × 달성률, 없으면 최근 4개 분기' };
@@ -437,9 +442,9 @@
         <div><dt>지금 시총</dt><dd>${eok(x.mc)} ${pctB(r)} <small class="muted">${won(x.p)}</small></dd></div>
         <div><dt>시장 내 시총 순위</dt><dd>${rankCell(x)}</dd></div>
         <div><dt>수요예측</dt><dd>${x.nbb ? `${Math.round(x.nbb).toLocaleString('ko-KR')}건 · ` : ''}${ratio(x.inst)}</dd></div>
-        <div><dt>의무보유 확약</dt><dd>${pctP(x.commit)}</dd></div>
+        <div><dt>의무보유 확약 <small>신청 수량 기준, 배정 수량 기준</small></dt><dd>${commitText(x)}</dd></div>
         <div><dt>청약 경쟁률</dt><dd>${ratio(x.sub)}</dd></div>
-        <div><dt>상장일 유통 가능</dt><dd>${pctP(x.float)} <small class="muted">${x.float_src || ''}</small></dd></div>
+        <div><dt>상장일 유통 가능</dt><dd>${pctP(x.float)} <small class="muted">${x.float_src || ''}</small>${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
       </dl>
       <h4>주관사 공모가 식 <small>신고서 '공모가 산정 요약표' 숫자 그대로</small></h4>
       ${formulaHtml(x.fm, x.sh, x.p, x.mc)}
@@ -458,7 +463,7 @@
         : x.stage === '공모가 확정' || x.stage === '청약' ? `청약 ${x.subs ? `${md(x.subs[0])}~${md(x.subs[1])}` : '–'}` : `상장 ${md(x.ld)}`;
     const mc = x.mc_fixed ? `확정 시총 ${U.eok(x.mc_fixed)}` : x.mc_band ? `밴드 시총 ${U.eok(x.mc_band[0])}~${U.eok(x.mc_band[1])}` : '';
     return `<button class="ipo-chip ${st.s === x.n ? 'on' : ''}" data-n="${U.esc(x.n)}"><b>${U.esc(x.n)}</b>
-      <small>${dates}</small>${mc ? `<small>${mc}</small>` : ''}${x.inst ? `<small>기관 ${ratio(x.inst)} · 확약 ${pctP(x.commit)}</small>` : ''}
+      <small>${dates}</small>${mc ? `<small>${mc}</small>` : ''}${x.inst ? `<small>기관 ${ratio(x.inst)}, 확약 ${x.commit_chk ? '확인 필요' : pctP(x.commit)}</small>` : ''}
       <small class="muted">${U.esc((x.uw || '').replace(/주식회사|\(주\)/g, '').trim())}</small></button>`;
   }
 
@@ -482,14 +487,15 @@
         <div><dt>수요예측</dt><dd>${x.bb ? `${md(x.bb[0])} ~ ${md(x.bb[1])}` : '–'}</dd></div>
         <div><dt>청약 · 상장</dt><dd>${x.subs ? `${md(x.subs[0])} ~ ${md(x.subs[1])}` : '–'} · ${md(x.ld)}</dd></div>
         <div><dt>밴드 시총</dt><dd>${x.mc_band ? `${U.eok(x.mc_band[0])} ~ ${U.eok(x.mc_band[1])}` : '–'}</dd></div>
-        <div><dt>확정 공모가 · 시총</dt><dd>${x.price ? `${won(x.price)} · ${eok(x.mc_fixed)}` : '–'}</dd></div>
-        <div><dt>수요예측 결과</dt><dd>${x.nbb ? `${Math.round(x.nbb).toLocaleString('ko-KR')}건 · ${ratio(x.inst)} · 확약 ${pctP(x.commit)}` : '–'}</dd></div>
-        <div><dt>상장일 유통 가능 <small>신고서·확약 전 추정</small></dt><dd>${pctP(x.float)}</dd></div>
+        <div><dt>확정 공모가, 시총 <small>공모가 × 상장 예정 주식수</small></dt><dd>${x.price ? `${won(x.price)}, <b>${eok(x.mc_fixed)}</b>` : '–'}${x.sh ? ` <small class="muted" title="${U.esc(x.sh_src || '')}${x.mc_dil && x.mc_dil !== x.mc_fixed ? `. 주식매수선택권 같은 희석 주식까지 넣으면 ${U.eok(x.mc_dil)}` : ''}">${Math.round(x.sh).toLocaleString('ko-KR')}주</small>` : ''}${chk(x.sh_src && x.sh_src.includes('희석'), '신고서에서 상장 예정 주식수를 읽지 못해 공모가 산정표의 적용 주식수(희석 포함)로 대신 계산했다')}</dd></div>
+        <div><dt>수요예측 결과 <small>확약은 신청 수량 기준</small></dt><dd>${x.nbb ? `${Math.round(x.nbb).toLocaleString('ko-KR')}건, ${ratio(x.inst)}, 확약 ${x.commit_chk ? '확인 필요' : pctP(x.commit)}` : '–'}</dd></div>
+        <div><dt>상장일 유통 가능 <small>신고서, 기관 확약 배정 전</small></dt><dd>${pctP(x.float)} <small class="muted">${U.esc(x.float_src || '')}</small>${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
       </dl>
-      <h4>주관사 공모가 식</h4>${formulaHtml(x.fm, x.sh, null, null)}
+      ${x.unknown && x.unknown.length ? `<p class="ipo-note">신고서에서 아직 확인하지 못한 값: ${x.unknown.map(U.esc).join(', ')}. 어림값으로 채우지 않고 비워 둔다.</p>` : ''}
+      <h4>주관사 공모가 식</h4>${formulaHtml(x.fm, x.sh_dil || x.sh, null, null)}
       ${Target.html(x, tgCtx(true))}
       ${docHtml(x)}
-      <p class="ipo-note">유통 가능 비율은 신고서 문장(수요예측 전)이라 상장 뒤 KIND 값(기관 확약 반영)보다 크게 나온다 — 2026-12-01 대조에서 19쌍 중 15쌍이 5%p 넘게 컸다.</p></div>`;
+      <p class="ipo-note">유통 가능 비율은 신고서의 주주별 매각제한 표(기관 확약 배정 전)라 상장 뒤 KIND 값(기관 확약 반영)보다 크게 나온다. 2026-12-01 대조에서 19쌍 중 15쌍이 5%p 넘게 컸다.</p></div>`;
     Target.bind($('detail'), x, tgCtx(true));
   }
 
