@@ -183,7 +183,7 @@ def pipe_card(x, head: str) -> str:
             bp = ' (밴드 위)' if x['price'] > hi else ' (상단)' if x['price'] == hi else ' (<b>밴드 하단 미만</b>)' if x['price'] < lo else ' (하단)' if x['price'] == lo else ' (밴드 안)'
         lines.append(f"확정 {x['price']:,.0f}원{bp} · 시총 <b>{eok(x.get('mc_fixed'))}</b>")
     if x.get('inst'):
-        lines.append(f"기관 {ratio(x['inst'])}" + (f" · 확약 {x['commit'] * 100:.1f}%" if x.get('commit') is not None else '') + (f" · {x['nbb']:,.0f}건" if x.get('nbb') else ''))
+        lines.append(f"기관 {ratio(x['inst'])}" + (f", 확약(신청 수량 기준) {x['commit'] * 100:.1f}%" if x.get('commit') is not None else '') + (f", {x['nbb']:,.0f}건" if x.get('nbb') else ''))
     dates = []
     if x.get('bb'):
         dates.append(f"수요예측 {md(x['bb'][0])}~{md(x['bb'][1])}")
@@ -266,7 +266,9 @@ def listed_card(x) -> str:
     if x.get('inst'):
         s.append(f"기관 {ratio(x['inst'])}")
     if x.get('commit') is not None:
-        s.append(f"확약 {x['commit'] * 100:.1f}%")
+        s.append(f"확약(신청) {x['commit'] * 100:.1f}%")
+    if x.get('commit_alloc') is not None:
+        s.append(f"확약(배정) {x['commit_alloc'] * 100:.1f}%")
     if x.get('sub'):
         s.append(f"청약 {ratio(x['sub'])}")
     if x.get('float') is not None:

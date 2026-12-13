@@ -1,0 +1,122 @@
+{
+ "status": "000",
+ "message": "정상",
+ "group": [
+  {
+   "title": "일반사항",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "sbd": "2026년 12월 09일 ~ 2026년 12월 10일",
+     "pymd": "2026년 12월 14일",
+     "sband": "2026년 12월 09일",
+     "asand": "2026년 12월 14일",
+     "asstd": "-",
+     "exstk": "보통주",
+     "exprc": "12,300",
+     "expd": "-",
+     "rpt_rcpn": "-"
+    }
+   ]
+  },
+  {
+   "title": "증권의종류",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "stksen": "보통주",
+     "stkcnt": "1,000,000",
+     "fv": "100",
+     "slprc": "12,300",
+     "slta": "12,300,000,000",
+     "slmthn": "일반공모"
+    }
+   ]
+  },
+  {
+   "title": "인수인정보",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "stksen": "보통주",
+     "actsen": "대표",
+     "actnmn": "대신증권",
+     "udtcnt": "1,000,000",
+     "udtamt": "12,300,000,000",
+     "udtprc": "570,105,000",
+     "udtmth": "총액인수"
+    }
+   ]
+  },
+  {
+   "title": "자금의사용목적",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "se": "운영자금",
+     "amt": "7,498,415,000"
+    },
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "se": "시설투자",
+     "amt": "4,500,000,000"
+    },
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "se": "발행제비용",
+     "amt": "11,998,415,000"
+    }
+   ]
+  },
+  {
+   "title": "매출인에관한사항",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "hdr": "-",
+     "rl_cmp": "-",
+     "bfsl_hdstk": "-",
+     "slstk": "-",
+     "atsl_hdstk": "-"
+    }
+   ]
+  },
+  {
+   "title": "일반청약자환매청구권",
+   "list": [
+    {
+     "rcept_no": "20261125000586",
+     "corp_cls": "E",
+     "corp_code": "01706509",
+     "corp_name": "다비오",
+     "exprc": "-",
+     "expd": "-",
+     "grtrs": "-",
+     "exavivr": "-",
+     "grtcnt": "-"
+    }
+   ]
+  }
+ ]
+}

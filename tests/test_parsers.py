@@ -71,8 +71,8 @@ class FilingTest(unittest.TestCase):
         self.assertEqual((f['per_share'], f['band'], f['fixed'], f['shares']), (23076, [15700, 17600], 17600, 12485444))
         self.assertEqual(r['book']['n'], 2227)
         self.assertEqual(r['book']['inst_ratio'], 934.0)
-        self.assertAlmostEqual(r['book']['commit'], 0.0121, places=4)
-        self.assertAlmostEqual(r['float'], 0.3501, places=4)
+        self.assertAlmostEqual(r['book']['commit'], 0.0113, places=4)
+        self.assertAlmostEqual(r['float'], 0.3496, places=4)
 
     def test_ev_ebitda_layout(self):
         # 열 배치가 '구분·단위·수치·참고' 인 표 — 값이 '수치' 열에서 읽혀야 한다
