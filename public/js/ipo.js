@@ -444,7 +444,7 @@
         <div><dt>수요예측</dt><dd>${x.nbb ? `${Math.round(x.nbb).toLocaleString('ko-KR')}건 · ` : ''}${ratio(x.inst)}</dd></div>
         <div><dt>의무보유 확약 <small>신청 수량 기준, 배정 수량 기준</small></dt><dd>${commitText(x)}</dd></div>
         <div><dt>청약 경쟁률</dt><dd>${ratio(x.sub)}</dd></div>
-        <div><dt>상장일 유통 가능</dt><dd>${pctP(x.float)} <small class="muted">${x.float_src || ''}</small>${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
+        <div><dt>상장일 유통 가능</dt><dd>${pctP(x.float)} <small class="muted">${x.float_src || ''}</small>${x.float_net != null ? ` <small class="muted">확약 배정을 빼면 ${pctP(x.float_net)}</small>` : ''}${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
       </dl>
       <h4>주관사 공모가 식 <small>신고서 '공모가 산정 요약표' 숫자 그대로</small></h4>
       ${formulaHtml(x.fm, x.sh, x.p, x.mc)}
@@ -489,7 +489,7 @@
         <div><dt>밴드 시총</dt><dd>${x.mc_band ? `${U.eok(x.mc_band[0])} ~ ${U.eok(x.mc_band[1])}` : '–'}</dd></div>
         <div><dt>확정 공모가, 시총 <small>공모가 × 상장 예정 주식수</small></dt><dd>${x.price ? `${won(x.price)}, <b>${eok(x.mc_fixed)}</b>` : '–'}${x.sh ? ` <small class="muted" title="${U.esc(x.sh_src || '')}${x.mc_dil && x.mc_dil !== x.mc_fixed ? `. 주식매수선택권 같은 희석 주식까지 넣으면 ${U.eok(x.mc_dil)}` : ''}">${Math.round(x.sh).toLocaleString('ko-KR')}주</small>` : ''}${chk(x.sh_src && x.sh_src.includes('희석'), '신고서에서 상장 예정 주식수를 읽지 못해 공모가 산정표의 적용 주식수(희석 포함)로 대신 계산했다')}</dd></div>
         <div><dt>수요예측 결과 <small>확약은 신청 수량 기준</small></dt><dd>${x.nbb ? `${Math.round(x.nbb).toLocaleString('ko-KR')}건, ${ratio(x.inst)}, 확약 ${x.commit_chk ? '확인 필요' : pctP(x.commit)}` : '–'}</dd></div>
-        <div><dt>상장일 유통 가능 <small>신고서, 기관 확약 배정 전</small></dt><dd>${pctP(x.float)} <small class="muted">${U.esc(x.float_src || '')}</small>${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
+        <div><dt>상장일 유통 가능 <small>신고서, 기관 확약 배정 전</small></dt><dd>${pctP(x.float)} <small class="muted">${U.esc(x.float_src || '')}</small>${x.float_net != null ? ` <small class="muted">확약 배정을 빼면 ${pctP(x.float_net)}</small>` : ''}${chk(x.float_chk, '신고서의 표와 문장이 서로 다른 값을 적고 있다')}</dd></div>
       </dl>
       ${x.unknown && x.unknown.length ? `<p class="ipo-note">신고서에서 아직 확인하지 못한 값: ${x.unknown.map(U.esc).join(', ')}. 어림값으로 채우지 않고 비워 둔다.</p>` : ''}
       <h4>주관사 공모가 식</h4>${formulaHtml(x.fm, x.sh_dil || x.sh, null, null)}

@@ -12,6 +12,10 @@ import re
 from typing import Dict, List, Optional
 
 
+# 파서 판. 읽는 규칙을 바꾸면 올린다: 저장된 값의 판이 다르면 collect.py 가 받아 둔 원문을 알아서 다시 읽는다
+PARSER_VERSION = '2026-12-13.2'
+
+
 def clean(s: str) -> str:
     return re.sub(r'\s+', ' ', _html.unescape(re.sub(r'<[^>]+>', ' ', s or ''))).strip()
 
@@ -679,6 +683,19 @@ def _sum_ok(sum_post, total) -> Optional[bool]:
     return False if _total_ok(total) else None
 
 
+def _split_cols(head_row) -> Optional[Dict]:
+    """머리 줄이 한 줄이고 [공모 전 주식수, 지분율, 공모 후 주식수, 지분율, 매각제한 주식수, 지분율, 기간, 사유, 유통가능 주식수, 지분율] 처럼
+    매각제한과 유통가능 사이에 글자 칸이 낀 표의 칸 자리. 그런 표가 아니면 None"""
+    hs = [re.sub(r'\s', '', c) for c in head_row]
+    def find(pat):
+        return next((i for i, c in enumerate(hs) if re.search(pat, c)), None)
+    pre, post = find(r'공모전.*주식수'), find(r'공모후.*주식수')
+    rst, free = find(r'(?:매각제한|의무보유|보호예수).*(?:주식수|물량|수량)$'), find(r'유통가능.*(?:주식수|물량|수량)$')
+    if None in (pre, post, rst, free) or not (pre < post < rst < free) or free - rst <= 2:
+        return None
+    return {'pre': pre, 'post': post, 'rst': rst, 'free': free}
+
+
 PUBLIC_ROW = re.compile(r'공모주주|공모주식|신주모집|구주매출|일반공모')
 
 
@@ -699,15 +716,23 @@ def holders(tbs) -> Optional[Dict]:
         return None
     head = ' '.join(' '.join(r) for r in hit[:3])
     hs = re.sub(r'\s', '', head)
-    i_r, i_f = hs.find('매각제한물량'), hs.find('유통가능')
-    if i_r < 0:
-        i_r = hs.find('의무보유')
+    m_r = re.search(r'(?:매각제한|의무보유|보호예수)(?:물량|주식|수량)', hs) or re.search(r'의무보유|매각제한', hs)
+    i_r, i_f = (m_r.start() if m_r else -1), hs.find('유통가능')
     restricted_first = i_f < 0 or (0 <= i_r < i_f)
+    split = _split_cols(hit[0])                      # 매각제한과 유통가능 사이에 기간, 사유 칸이 낀 한 줄짜리 머리(범한메카텍)
+    if split:
+        restricted_first = True
     k = next((j for j, c in enumerate(hit[0]) if re.search(r'공모|소유|보유', c)), 2)
+    # 첫 칸이 '주주명' 인 표에는 구분 칸이 없다. 전에는 그런 표에서 주주 이름이 구분으로, 관계가 이름으로 밀렸다(범한메카텍, 덕양에너젠)
+    has_group = not re.search(r'주주|성명|명칭|회사명', re.sub(r'\s', '', hit[0][0]))
     out, group, cur, total = [], None, None, None
     pend, g0, subs = [], 0, []          # 소계 줄에서 가릴 보류 줄, 지금 묶음이 시작한 자리, 묶음별 소계 대조
     for r in hit[1:]:
         cells = [c for c in r if c is not None]
+        if split and len(cells) == len(hit[0]):         # 칸 자리로 읽어 [줄 머리, 공모 전, 공모 후, 매각제한, 유통가능, 기간, 사유] 순서로 다시 놓는다
+            a, b_, c_, d = split['pre'], split['post'], split['rst'], split['free']
+            mid = [x for i, x in enumerate(cells) if c_ + 2 <= i < d]
+            cells = cells[:a] + cells[a:a + 2] + cells[b_:b_ + 2] + cells[c_:c_ + 2] + cells[d:d + 2] + mid + cells[d + 2:]
         # 숫자 자리를 빈칸으로 둔 줄(씨아이에스케미칼 공모주주: '신주모집 | (빈칸) | (빈칸) | 4,000,000 | 12.94%')은 빈칸을 '-' 로 본다.
         # 줄 머리 글 뒤에 있고, 다음에 오는 글자가 숫자 칸인 빈칸만
         for i, c in enumerate(cells):
@@ -806,18 +831,23 @@ def holders(tbs) -> Optional[Dict]:
             if sk == 'total':
                 while nums and nums[0].strip() in DASH:      # 합계 줄의 공모 전 보유는 비지 않는다 → 앞의 '-' 는 관계, 주식 종류 칸
                     nums = nums[1:]
+                solid = [c for c in nums if c.strip() not in DASH]
+                if len(solid) >= 8:                          # 숫자 여덟 칸이 다 있으면 사이의 '-' 는 기간, 사유 칸이다(범한메카텍)
+                    nums = solid
             if sk == 'total' and len(nums) >= 6:
                 v = [num(c) or 0 for c in nums] + [0] * 8
                 a_, b_ = v[4], v[6]
                 rst, free = (a_, b_) if restricted_first else (b_, a_)
                 total = {'pre': v[0], 'post': v[2], 'rst': rst, 'free': free}       # 마지막 합계 줄 = 표 전체
-            if len(lead) >= k - 1 and not sk and len(nums) < 6:
+            if has_group and len(lead) >= k - 1 and not sk and len(nums) < 6:
                 group = lead[0]
             cur = None
             continue
-        if len(lead) >= k - (1 if any(c in STOCK_TYPES for c in r) else 0) and len(lead) >= 2:
+        if has_group and len(lead) >= k - (1 if any(c in STOCK_TYPES for c in r) else 0) and len(lead) >= 2:
             group, lead = lead[0], lead[1:]
         name, rel = lead[0], (lead[1] if len(lead) > 1 else '')
+        if rel in DASH:
+            rel = ''
         v = [num(c) or 0 for c in nums]
         while len(v) < 8:
             v.append(0)

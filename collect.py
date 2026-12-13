@@ -139,9 +139,11 @@ def targets(con):
 def version_of(con, s, key, f) -> dict:
     """신고서 판본 하나의 요약(정정 이력 비교용). 접수번호별로 kind_detail 'ver' 에 한 번만 읽어 둔다"""
     old = con.execute("SELECT data FROM kind_detail WHERE kind='ver' AND key=?", (f['rcept_no'],)).fetchone()
-    if old and '--reparse' not in sys.argv:
-        return json.loads(old['data'])
-    r = filing.read(dart_ipo.document(s, key, f['rcept_no']))
+    old = json.loads(old['data']) if old else None
+    if old and old.get('parser') == filing.PARSER_VERSION and '--reparse' not in sys.argv:
+        return old                                   # 파서 판이 다르면 받아 둔 원문을 다시 읽는다
+    text = dart_ipo.document(s, key, f['rcept_no'])
+    r = filing.read(text)
     fm, calc, pe, est = r['formula'] or {}, r['calc'] or {}, r['peers'] or {}, r['est'] or {}
     it = {x['no']: x for x in fm.get('items', [])}
     disc = next((x['value'] for x in fm.get('items', []) if '할인율' in x['name']), None)
@@ -155,9 +157,30 @@ def version_of(con, s, key, f) -> dict:
                       if est.get('years') and est.get('unit') else None),
          'book_n': (r['book'] or {}).get('n'),
          'list_sh': (r.get('list_sh') or {}).get('sh'),                       # 상장 예정 주식수(밴드 시총은 확정 전 판본의 값으로)
-         'offer_sh': ((r.get('offer') or {}).get('sec') or {}).get('shares')}
+         'offer_sh': ((r.get('offer') or {}).get('sec') or {}).get('shares'),
+         'parser': filing.PARSER_VERSION, **dart_sync.doc_meta(text),          # 어느 판의 파서로, 어떤 원문을 읽었는지
+         'fields': dart_sync.field_set(r, fixed_filed=dart_ipo.stage_of(f['report_nm']) == '확정')}                                     # 값마다 검증 상태(필드 단위 반영의 재료)
     dart_sync.upsert_json(con, 'ver', f['rcept_no'], v)
     return v
+
+
+def read_docs(s, key, pick) -> tuple:
+    """고른 문서들을 읽는다 → (읽은 결과, 실적보고서 결과, 접수번호별 원문 해시). 원문 파일이 없는 문서(014)는 그 문서만 건너뛴다"""
+    got, result, docs = {}, {}, {}
+    for k, f in pick.items():
+        if not f:
+            continue
+        try:
+            text = dart_ipo.document(s, key, f['rcept_no'])
+        except dart_ipo.DartNoFile:
+            log(f"  원문 없음(014) 건너뜀: {f['rcept_no']} {f['report_nm']}")
+            continue
+        docs[f['rcept_no']] = dart_sync.doc_meta(text)
+        if k == 'res':
+            result = filing.result_report(filing.tables(text))
+        else:
+            got[k] = filing.read(text)
+    return got, result, docs
 
 
 def dart_key():
@@ -179,38 +202,90 @@ def kind_offer_of(con, name):
 
 def collect_dart(con):
     """DART 지분증권 증권신고서 자동 수집(순서와 규칙은 dart_sync.py 머리글).
-    목록(겹쳐 받기) → 접수번호로 한 번씩 저장 → 회사 잇기 → 정정본 우선으로 문서 고르기 → 원문 읽기 → 내용이 바뀐 때만 반영"""
+    목록(겹쳐 받기, 구간마다 저장) → 접수번호로 한 번씩 저장 → 회사 잇기 → 진행 중인 회사는 회사 고유번호로 후속 공시 잇기
+    → 정정본 우선으로 문서 고르기 → 원문 읽기 → 값 단위로 합쳐 내용이 바뀐 때만 반영"""
     key, ok = dart_key()
     if not ok:
         note(con, 'dart_list', False, 0, f'{dart_ipo.KEY_ENV} 없음')
         return
     reparse = '--reparse' in sys.argv
+    cached = '--cached' in sys.argv
+    now = datetime.now()
+    cp = dart_sync.checkpoint(con)
     s = requests.Session()
     start = YEAR_AGO - timedelta(days=200)        # 1년 전 상장 종목의 신고서(상장 2~5개월 전)까지
     have = con.execute('SELECT max(rcept_dt) d FROM dart_filing').fetchone()['d']
     stop = None
-    if '--cached' in sys.argv:                    # 목록과 요약은 받아 둔 것으로(파서를 고친 뒤 다시 읽을 때). 원문은 캐시에 없는 것만 받는다
+
+    def halt(e):
+        """그 회차의 DART 호출을 멈춘다. 받은 데까지는 이미 저장돼 있다(목록은 구간마다, 원문은 회사마다)"""
+        nonlocal stop
+        stop = e
+        cp['stopped'] = {'status': getattr(e, 'status', None), 'at': now.isoformat(timespec='seconds')}
+        if isinstance(e, dart_ipo.DartMaintenance):               # 점검: 몇 시간 뒤 회차로 미룬다
+            cp['retry_after'] = (now + timedelta(hours=dart_sync.MAINT_HOURS)).isoformat(timespec='seconds')
+
+    hold = dart_sync.hold_until(cp, now)
+    if cached:                                    # 목록과 요약은 받아 둔 것으로(파서를 고친 뒤 다시 읽을 때). 원문은 캐시에 없는 것만 받는다
         log('DART 목록 건너뜀(--cached)')
+    elif hold:
+        stop = dart_ipo.DartMaintenance(f'점검으로 {hold} 까지 미룸', '800')
+        log(f'DART 호출 미룸: 점검(800)을 만나 {hold} 뒤에 다시 부른다. 받아 둔 것으로 계속')
     else:
-        try:
-            rows = dart_ipo.list_c001(s, key, dart_sync.list_from(have, start, TODAY), TODAY, log=log)
+        cp.pop('stopped', None)
+        cp.pop('retry_after', None)
+        seen = {'rows': 0, 'new': 0, 'changed': 0, 'same': 0}
+
+        def save_window(rows, a, b):              # 구간 하나를 받을 때마다 저장: 020 으로 멈춰도 앞 구간은 남는다
             n = dart_sync.upsert_filings(con, rows)
-            log(f"DART C001 {len(rows)}건: 새로 {n['new']}, 바뀜 {n['changed']}, 그대로 {n['same']}")
-            note(con, 'dart_list', True, len(rows), f"new {n['new']} changed {n['changed']}")
-        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
-            stop = e                               # 키 문제, 요청 제한: 목록은 받아 둔 것으로, 원문도 캐시에 있는 것만
-            log(f'DART 목록 멈춤: {e}')
-            note(con, 'dart_list', False, 0, str(e))
+            con.commit()
+            seen['rows'] += len(rows)
+            for k_ in ('new', 'changed', 'same'):
+                seen[k_] += n[k_]
+
+        try:
+            dart_ipo.list_c001(s, key, dart_sync.list_from(have, start, TODAY), TODAY, log=log, on_window=save_window)
+            log(f"DART C001 {seen['rows']}건: 새로 {seen['new']}, 바뀜 {seen['changed']}, 그대로 {seen['same']}")
+            note(con, 'dart_list', True, seen['rows'], f"new {seen['new']} changed {seen['changed']}")
+            dart_sync.release(cp, 'list')
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota, dart_ipo.DartMaintenance) as e:
+            halt(e)                               # 키 문제, 요청 제한, 점검: 목록은 받은 데까지, 원문도 캐시에 있는 것만
+            log(f'DART 목록 멈춤: {e} (받은 {seen["rows"]}건은 저장됨)')
+            note(con, 'dart_list', False, seen['rows'], str(e))
+        except dart_ipo.DartParam as e:           # 요청 값 오류: 다시 불러도 같다. 코드가 고쳐질 때까지 목록만 건너뛴다
+            log(f'DART 목록 요청 값 오류(재시도 안 함): {e}')
+            note(con, 'dart_list', False, seen['rows'], str(e))
+        except dart_ipo.DartError as e:           # 900 이 재시도 뒤에도 남음: 목록 조회를 격리하고 나머지는 계속
+            dart_sync.quarantine(cp, 'list', str(e), now)
+            log(f'DART 목록 실패(격리): {e}')
+            note(con, 'dart_list', False, seen['rows'], str(e))
 
     want = targets(con)
     found = dart_sync.match_corp(con, want, kind.norm_name)
-    wrote = parsed = 0
+    wrote = parsed = linked = 0
     for nn, t in want.items():
         if nn not in found:
             continue
         cc = found[nn]['corp_code']
         dart_sync.upsert_json(con, 'corp', nn, {'corp_code': cc, **t})
         fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,))]
+        qkey = f'corp:{cc}'
+        live = not (stop or cached) and not dart_sync.quarantined(cp, qkey, now)
+        if live and fl and t.get('kind') != 'listed':
+            # 진행 중인 회사: C001 필터 없이 회사 고유번호 + 발행공시(C) 로 한 번 더 본다. 목록 구간 사이로 빠진
+            # 발행조건확정, 투자설명서, 증권발행실적보고서, 철회신고서를 여기서 잇는다
+            try:
+                rows = dart_ipo.list_company(s, key, cc, datetime.strptime(fl[0]['rcept_dt'], '%Y%m%d').date(), TODAY)
+                n = dart_sync.upsert_filings(con, dart_sync.followups(rows, fl))
+                if n['new'] or n['changed']:
+                    linked += n['new'] + n['changed']
+                    fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,))]
+            except (dart_ipo.DartAuth, dart_ipo.DartQuota, dart_ipo.DartMaintenance) as e:
+                halt(e)
+                live = False
+                log(f'  {t["name"]}: {e} (받아 둔 것만 계속)')
+            except dart_ipo.DartError as e:
+                log(f'  {t["name"]} 후속 공시 조회 실패: {dart_ipo.mask(e)}')
         for f in fl:
             st = dart_ipo.stage_of(f['report_nm'])
             if st in ('확정', '철회', '신고서'):
@@ -222,34 +297,50 @@ def collect_dart(con):
             continue
         old = con.execute("SELECT data FROM kind_detail WHERE kind='filing' AND key=?", (cc,)).fetchone()
         old = json.loads(old['data']) if old else None
-        if old and old.get('sig') == sig and not reparse:
-            continue                                  # --reparse: 파서를 고친 뒤 받아 둔 원문(.cache/dart)을 다시 읽는다
+        if old and old.get('sig') == sig and old.get('parser') == filing.PARSER_VERSION and not reparse:
+            continue                                  # 문서 구성과 파서 판이 같으면 그대로. 판이 다르면 받아 둔 원문(.cache/dart)을 다시 읽는다
+        if dart_sync.quarantined(cp, qkey, now):
+            continue                                  # 900 이 거듭된 회사: 격리 기간이 지나면 다시 본다
         try:
-            got = {k: filing.read(dart_ipo.document(s, key, f['rcept_no'])) for k, f in pick.items() if f and k != 'res'}
-            result = filing.result_report(filing.tables(dart_ipo.document(s, key, pick['res']['rcept_no']))) if pick['res'] else {}
-            versions = [version_of(con, s, key, f) for f in vers]
-            if stop or '--cached' in sys.argv:
+            got, result, docs = read_docs(s, key, pick)
+            if 'full' not in got and 'fix' not in got:
+                continue
+            versions = []
+            for f in vers:
+                try:
+                    versions.append(version_of(con, s, key, f))
+                except dart_ipo.DartNoFile:
+                    log(f"  원문 없음(014) 건너뜀: {f['rcept_no']} {f['report_nm']}")
+            if not live:
                 ek_last = (old or {}).get('estk')     # 새로 못 부르는 회차: 요약은 전에 받은 것 그대로
             else:
                 ek = dart_ipo.estk(s, key, cc, datetime.strptime(fl[0]['rcept_dt'], '%Y%m%d').date(), TODAY)
                 ek_last = ek[-1] if ek else None
-        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
-            stop = e
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota, dart_ipo.DartMaintenance) as e:
+            halt(e)
             log(f'  {t["name"]}: {e} (받아 둔 것만 계속)')
+            continue
+        except dart_ipo.DartError as e:               # 900 이 재시도 뒤에도 남음 → 이 회사만 격리. 요청 값 오류(100)는 격리 없이 기록만
+            if getattr(e, 'status', None) == '900':
+                dart_sync.quarantine(cp, qkey, str(e), now)
+            log(f'  {t["name"]} 원문/요약 실패: {dart_ipo.mask(e)}')
             continue
         except Exception as e:  # noqa: BLE001 한 회사가 실패해도 나머지는 계속
             log(f'  {t["name"]} 원문/요약 실패: {dart_ipo.mask(e)}')
             continue
+        dart_sync.release(cp, qkey)
         ko = kind_offer_of(con, t['name'])
         if t.get('kind') == 'listed':                 # 상장한 회사는 공모 일정 목록에서 빠진다 → 상장일은 KIND 상장 목록의 날짜로
             ko = {**(ko or {}), 'list_date': (ko or {}).get('list_date') or t['since']}
-        data = dart_sync.assemble(pick, got, result, versions, ek_last, sig, ko)
+        data = dart_sync.assemble(pick, got, result, versions, ek_last, sig, ko, docs=docs)
         wrote += dart_sync.upsert_json(con, 'filing', cc, data)
         con.commit()
         parsed += 1
-    con.commit()
+    dart_sync.save_checkpoint(con, cp)
     st = dart_ipo.stats()
-    log(f'DART 회사 잇기 {len(found)}/{len(want)} (못 찾음 {len(want) - len(found)}), 원문 읽음 {parsed}, 내용이 바뀐 회사 {wrote}, 호출 {st["calls"]}번(재시도 {st["retries"]})')
+    log(f'DART 회사 잇기 {len(found)}/{len(want)} (못 찾음 {len(want) - len(found)}), 후속 공시 새로 이음 {linked}, 원문 읽음 {parsed}, '
+        f'내용이 바뀐 회사 {wrote}, 호출 {st["calls"]}번(재시도 {st["retries"]}, 목록 건수 불일치 {st["list_mismatch"]})'
+        + (f', 격리 {len(cp["quarantine"])}' if cp['quarantine'] else ''))
     note(con, 'dart_docs', not stop, parsed, f'match {len(found)}/{len(want)} wrote {wrote}' + (f' stop {stop}' if stop else ''))
 
 
@@ -369,24 +460,26 @@ def collect_hist(con):
         if not con.execute("SELECT 1 FROM kind_detail WHERE kind='corp' AND key=?", (nn,)).fetchone():
             con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('corp', nn, json.dumps(
                 {'corp_code': cc, 'name': r['name'], 'since': r['list_date'], 'kind': 'hist'}, ensure_ascii=False), now))
-        if con.execute("SELECT 1 FROM kind_detail WHERE kind='filing' AND key=?", (cc,)).fetchone() and '--reparse' not in sys.argv:
-            continue
+        had = con.execute("SELECT data FROM kind_detail WHERE kind='filing' AND key=?", (cc,)).fetchone()
+        if had and json.loads(had['data']).get('parser') == filing.PARSER_VERSION and '--reparse' not in sys.argv:
+            continue                                   # 파서 판이 같으면 그대로(지난 해 원문은 안 바뀐다). 다르면 캐시의 원문을 다시 읽는다
         ld = r['list_date'].replace('-', '')
         fl = [dict(x) for x in con.execute('SELECT * FROM dart_filing WHERE corp_code=? ORDER BY rcept_no', (cc,))]
         pick = dart_sync.pick_docs(fl, upto=ld)['pick']          # 전문과 확정은 상장일 앞의 것만, 실적보고서는 그 뒤 것도
         if not pick['full'] and not pick['fix']:
             continue
         try:
-            got = {kk: filing.read(dart_ipo.document(s, key, f['rcept_no'])) for kk, f in pick.items() if f and kk != 'res'}
-            result = filing.result_report(filing.tables(dart_ipo.document(s, key, pick['res']['rcept_no']))) if pick['res'] else {}
-        except (dart_ipo.DartAuth, dart_ipo.DartQuota) as e:
+            got, result, docs = read_docs(s, key, pick)
+            if 'full' not in got and 'fix' not in got:
+                continue
+        except (dart_ipo.DartAuth, dart_ipo.DartQuota, dart_ipo.DartMaintenance) as e:
             log(f'  과거 원문 멈춤: {e}')
             break
         except Exception as e:  # noqa: BLE001
             log(f'  {r["name"]} 원문 실패: {dart_ipo.mask(e)}')
             continue
         data = dart_sync.assemble(pick, got, result, [], None, 'hist', {'list_date': r['list_date'], 'price': r['price']},
-                                  extra={'hist': True})
+                                  extra={'hist': True}, docs=docs)
         dart_sync.upsert_json(con, 'filing', cc, data)
         con.commit()
         parsed += 1

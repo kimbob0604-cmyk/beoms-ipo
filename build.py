@@ -168,6 +168,25 @@ def commit_view(fl) -> Dict:
             'commit_alloc': res.get('lock_commit') if res.get('lock_ok') is not False else None}
 
 
+def float_view(fl, kind_sh=None, listed_sh=None) -> Dict:
+    """상장일 유통 가능 비율. 기관 확약 배정분은 딱 한 번만 뺀다.
+      KIND 상장일 유통가능주식수가 있으면 그 값 그대로 쓴다: 이미 확약 배정분이 빠진 값이다(하나에어로 신고서 30.8% − 확약 배정 13.5% = KIND 17.3%.
+        상장 표본 155곳 가운데 144곳이 1%p 안에서 '신고서 − 확약 배정' = KIND). 여기서 확약을 또 빼면 이중 차감이다.
+      KIND 값이 없으면(상장 전) 신고서 값이 float(확약 배정 전). 실적보고서가 나와 확약 배정 수량을 알면 그만큼 뺀 값을 float_net 으로 따로 준다"""
+    fl = fl or {}
+    fi = fl.get('float_info') or {}
+    if kind_sh and listed_sh:
+        return {'float': round(kind_sh / listed_sh, 4), 'float_src': 'KIND', 'float_chk': False, 'float_net': None}
+    res = fl.get('result') or {}
+    lock = res.get('lock') or {}
+    commit = sum(v for k, v in lock.items() if k not in ('미확약', '계')) if res.get('lock_ok') else None
+    net = None
+    if commit and fi.get('sh') and fi.get('total') and not fi.get('conflict') and commit <= fi['sh']:
+        net = round((fi['sh'] - commit) / fi['total'], 4)
+    return {'float': fl.get('float'), 'float_src': fi.get('src') or ('신고서' if fl.get('float') else None),
+            'float_chk': bool(fi.get('conflict')), 'float_net': net}
+
+
 def mcap_view(fl, fv, band, price) -> Dict:
     """상장 전 시가총액 = 공모가 × 상장 예정 주식수(공모 후 발행주식 총수).
     2026-12-13 전에는 공모가 산정표의 '적용 주식수'(주식매수선택권 같은 희석 주식 포함, 확정 전 공모 주식수 기준)를 곱해
@@ -390,9 +409,7 @@ def build_listed(con, now, ranks, asof):
             'ret': round(cl / r['price'] - 1, 4) if cl else None,
             'sub': ratio_of(det.get('청약경쟁률')), 'inst': inst, 'nbb': book.get('n'),
             **commit_view(fl),
-            'float': round(float_sh / listed_sh, 4) if float_sh and listed_sh else (fl or {}).get('float'),
-            'float_src': 'KIND' if float_sh else ('신고서' if (fl or {}).get('float') else None),
-            'float_chk': bool(((fl or {}).get('float_info') or {}).get('conflict')) and not float_sh,   # 신고서 표와 문장이 서로 다름
+            **float_view(fl, float_sh, listed_sh),
             'old': round(old / tot, 4) if old and tot else 0 if tot else None,
             'band': fv.get('band') if fv else None, 'bpos': band_pos(r['price'], fv.get('band') if fv else None),
             'fm': fv, 'fair_mc': fv.get('fair_mc') if fv else None,
@@ -480,9 +497,7 @@ def build_pipeline(con, listed_names):
             'band': band, 'sh': sh, 'sh_src': mc['sh_src'], 'sh_dil': mc['sh_dil'],
             'mc_band': mc['mc_band'], 'mc_fixed': mc['mc_fixed'], 'mc_dil': mc['mc_dil'],
             'fm': fv, 'fair_mc': fv.get('fair_mc') if fv else None,
-            'nbb': book.get('n'), 'inst': book.get('inst_ratio'), **commit_view(fl), 'float': (fl or {}).get('float'),
-            'float_src': ((fl or {}).get('float_info') or {}).get('src'),
-            'float_chk': bool(((fl or {}).get('float_info') or {}).get('conflict')),
+            'nbb': book.get('n'), 'inst': book.get('inst_ratio'), **commit_view(fl), **float_view(fl),
             'unknown': ((fl or {}).get('facts') or {}).get('unknown') or None,
             'corp': cc, 'doc': doc_view(fl, None, of['list_date'] if of else None, price, None, sh),
         })
