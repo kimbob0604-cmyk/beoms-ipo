@@ -1,0 +1,91 @@
+/* Beom's IPO 전용 스타일 — 공용(카드·표·탭·종목 패널)은 범스보드 app.css 를 serve.py 가 내준다(먼저 읽힘) */
+.ipo-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.ipo-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; }
+.ipo-kpis span { font-size: 12px; color: var(--muted); } .ipo-kpis b { font-size: 19px; font-weight: 800; } .ipo-kpis small { font-size: 11px; color: var(--sub); }
+.ipo-card { padding: 14px 18px 12px; margin-bottom: 14px; }
+.ipo-card > h3, .ipo-h { margin: 0 0 8px; font-size: 16px; font-weight: 800; } .ipo-card > h3 small, .ipo-h small { font-size: 12px; font-weight: 500; margin-left: 6px; color: var(--muted); }
+.ipo-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ipo-cal { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0; font-size: 13px; }
+.ipo-cal > div { padding: 6px 0; border-top: 1px solid var(--grid); }
+.ipo-cal .d { color: var(--muted); font-size: 12px; } .ipo-cal .d.today { color: var(--text); font-weight: 800; }
+.ipo-ev { display: inline-flex; align-items: center; gap: 5px; margin: 0 10px 4px 0; white-space: nowrap; }
+.ipo-k { font-style: normal; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 5px; background: var(--chip); color: var(--sub); white-space: nowrap; }
+.ipo-k.수요예측 { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #7c3aed; }
+.ipo-k.청약 { background: color-mix(in srgb, #0ea5e9 16%, transparent); color: #0284c7; }
+.ipo-k.상장 { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+.ipo-k.철회, .ipo-k.bad { background: color-mix(in srgb, var(--down) 15%, transparent); color: var(--down); }
+.ipo-k.good { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+.ipo-chg { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.ipo-chg li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--grid); }
+.ipo-chg li small { color: var(--muted); min-width: 64px; }
+.ipo-board { display: grid; grid-template-columns: repeat(7, minmax(150px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 14px; }
+.ipo-col { min-width: 0; padding: 8px; border-radius: 12px; background: var(--hover); }
+.ipo-col h4 { margin: 0 2px 6px; font-size: 13px; font-weight: 800; } .ipo-col h4 small { font-weight: 500; color: var(--muted); margin-left: 4px; }
+.ipo-chip { display: flex; flex-direction: column; width: 100%; gap: 2px; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); text-align: left; font: inherit; font-size: 12px; color: inherit; cursor: pointer; }
+.ipo-chip:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); } .ipo-chip.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ipo-chip > b { font-size: 13px; } .ipo-chip small { color: var(--sub); line-height: 1.35; }
+.ipo-tbl tbody tr { cursor: pointer; } .ipo-tbl tbody tr.on { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.ipo-tbl td small { font-size: 11px; color: var(--muted); }
+.ipo-tbl b.up, .ipo-card b.up { color: var(--up); } .ipo-tbl b.down, .ipo-card b.down { color: var(--down); }
+.ipo-spark { display: block; } .ipo-spark polyline { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.ipo-spark.up polyline { stroke: var(--up); } .ipo-spark.down polyline { stroke: var(--down); }
+.ipo-spark line { stroke: var(--line); stroke-dasharray: 2 2; }
+.ipo-detail { padding: 16px 20px 14px; margin-bottom: 14px; scroll-margin-top: 130px; } .ipo-detail[hidden] { display: none; }
+.ipo-detail h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; } .ipo-detail h3 small { font-size: 12px; font-weight: 500; margin-left: 6px; color: var(--muted); }
+.ipo-detail h4 { margin: 14px 0 6px; font-size: 13px; font-weight: 800; } .ipo-detail h4 small { font-weight: 500; color: var(--muted); margin-left: 4px; }
+.ipo-dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 18px; margin: 8px 0 0; font-size: 13px; }
+.ipo-dl > div { display: flex; flex-direction: column; } .ipo-dl dt { font-size: 11px; color: var(--muted); } .ipo-dl dd { margin: 0; font-weight: 700; }
+.ipo-eq { margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--hover); font-size: 13px; line-height: 1.75; }
+.ipo-eq b { font-weight: 800; } .ipo-eq .muted { font-size: 12px; }
+.ipo-rank.in { color: var(--up); font-weight: 800; }
+.ipo-note { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.ipo-lock { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg); }
+.ipo-lock form { width: min(340px, 90vw); padding: 24px 24px 18px; display: flex; flex-direction: column; gap: 10px; }
+.ipo-lock h2 { margin: 0; font-size: 20px; font-weight: 800; } .ipo-lock p { margin: 0; }
+.ipo-lock input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; }
+.ipo-lock button { padding: 9px 12px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+@media (max-width: 1000px) { .ipo-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ipo-two { grid-template-columns: minmax(0, 1fr); } .ipo-dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .ipo-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* 2단계: 신고서 칸 */
+.ipo-detail .tbl { font-size: 12px; } .ipo-detail .tbl th, .ipo-detail .tbl td { padding: 5px 8px; }
+.ipo-detail .tbl th:first-child, .ipo-detail .tbl td:first-child { padding-left: 10px; }
+.ipo-hl { background: color-mix(in srgb, var(--accent) 9%, transparent); font-weight: 700; }
+.tbl tr.muted td { color: var(--muted); } .tbl tr.ipo-next td { font-weight: 700; } .tbl tr.ipo-next td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.ipo-k.해제 { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #b45309; }
+.ipo-k.지수 { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+/* 4단계: 목표 시총 (target.js) */
+.ipo-tg-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 6px 0 8px; }
+.ipo-tg-sum > div { display: flex; flex-direction: column; gap: 1px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.ipo-tg-sum > div.key { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: inset 3px 0 0 var(--accent); }
+.ipo-tg-sum span { font-size: 11px; color: var(--muted); } .ipo-tg-sum span small { font-size: 10px; }
+.ipo-tg-sum b { font-size: 17px; font-weight: 800; } .ipo-tg-sum small { font-size: 11px; color: var(--sub); }
+.ipo-tg-inp { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 14px; margin: 8px 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; font-size: 12px; }
+.ipo-tg-inp label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.ipo-tg-inp label > span { display: flex; align-items: center; gap: 5px; color: var(--text); font-weight: 700; }
+.ipo-tg-inp input, .ipo-tg-inp select { width: 92px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font: inherit; font-weight: 700; text-align: right; }
+.ipo-tg-inp i input { width: 52px; }
+.ipo-tg-inp i { font-style: normal; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ipo-tg-inp i button, .ipo-tg-st button { padding: 1px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--chip); color: var(--sub); font: inherit; font-size: 11px; cursor: pointer; }
+.ipo-tg-inp i button:hover, .ipo-tg-st button:hover { border-color: var(--accent); color: var(--text); }
+.ipo-tg-st { grid-column: 1 / -1; margin: 0; display: flex; gap: 8px; align-items: center; color: var(--sub); }
+.ipo-tg-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.ipo-eq sup { font-size: 10px; }
+#tfilters { margin-bottom: 8px; }
+.ipo-tbl tbody tr[data-href] { cursor: pointer; }
+/* 5단계: 사후 통계 */
+.ipo-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.ipo-grid2 > .card { margin-bottom: 0; }
+#sgroups .ipo-grid2 { margin-bottom: 8px; }
+#scontrols .frow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.ipo-sc { margin: 0; } .ipo-sc figcaption { font-size: 13px; font-weight: 700; margin-bottom: 4px; } .ipo-sc figcaption small { font-weight: 500; color: var(--muted); }
+.ipo-sc text { font-size: 10px; fill: var(--muted); } .ipo-sc line.g { stroke: var(--grid); } .ipo-sc line.z { stroke: var(--line); stroke-width: 1.4; }
+.ipo-sc circle { opacity: .65; } .ipo-sc circle.up { fill: var(--up); } .ipo-sc circle.down { fill: var(--down); }
+@media (max-width: 1000px) { .ipo-grid2 { grid-template-columns: minmax(0, 1fr); } }
+#sgroups td:last-child { white-space: normal; min-width: 160px; line-height: 1.45; }
+/* 주주별 물량 (2026-12-03) */
+.ipo-hold td { vertical-align: middle; } .ipo-hold td:nth-child(4) { width: 42%; min-width: 180px; }
+.ipo-trk { display: flex; gap: 2px; height: 14px; } .ipo-trk i { display: block; height: 100%; border-radius: 3px; min-width: 2px; }
+.ipo-trk i.past { opacity: .3; }
+.tbl tr.ipo-warn td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+.ipo-leg span { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; } .ipo-leg span i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
