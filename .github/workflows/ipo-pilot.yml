@@ -1,0 +1,28 @@
+name: ipo-pilot
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 22 * * 0-4'
+concurrency:
+  group: ipo-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      BEOMS_DASHBOARD: /nonexistent-beoms-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 의존성 설치
+        run: pip install -q requests beautifulsoup4 lxml
+      - name: 문법 검사
+        run: python -m compileall -q .
+      - name: 비밀값 주입 확인(이름만)
+        run: '[ -n "$DART_API_KEY" ] && echo "DART_API_KEY 있음" || echo "DART_API_KEY 없음"'
+      - name: 시험
+        run: set -o pipefail; python -m unittest discover -s tests -t . 2>&1 | tail -40
