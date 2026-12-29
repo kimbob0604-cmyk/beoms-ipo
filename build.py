@@ -16,10 +16,12 @@
 import json
 import re
 import statistics
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Dict, Optional
 
+import dart_ipo
 import dash
 import db
 import filing
@@ -558,6 +560,7 @@ def build_sectors(listed):
 # ---------- 3단계: 수급 · ETF 편입 · 지수 특례 레이스 · 해제 캘린더 ----------
 FLOW_KEYS = [('frgn', '외국인'), ('org', '기관 계'), ('trust', '투신'), ('pef', '사모'), ('pension', '연기금'), ('sec', '금융투자'),
              ('ins', '보험'), ('bank', '은행'), ('corp', '기타법인'), ('ind', '개인')]
+PARTIAL = 3          # 종료 코드: 일부 칸만 비었고 나머지는 만들었다. run_daily.py 는 배포까지 하고 실패로 끝내 점검 알림에 잡히게 한다
 RACE_CHECK = {'c': '0009K0', 'n': '에임드바이오', 'actual': '2026-03-13', 'index': '코스닥150',
               'src': '한국경제 2026-02-27 · 거래소 방법론 8.2'}
 
@@ -623,7 +626,17 @@ def build_unlocks(listed):
     return out
 
 
-def main():
+def race_or_empty(listed, now):
+    """지수 특례 레이스. 여기서 오류가 나도 나머지는 만든다: 회사 한 곳의 만기일 계산 오류로 2026-12-14~25 사이트 전체가 멈췄다"""
+    try:
+        return race.race(listed, now, upto_days=30, extra=[RACE_CHECK['c']]), False
+    except Exception:  # noqa: BLE001
+        import traceback
+        print('지수 특례 레이스 계산 실패, 그 칸만 비우고 계속:\n' + dart_ipo.mask(traceback.format_exc()), flush=True)
+        return {}, True
+
+
+def main() -> int:
     con = db.connect()
     now, ranks, asof = market_now()
     listed = build_listed(con, now, ranks, asof)
@@ -633,7 +646,7 @@ def main():
         x['ch'], x['chd'] = (round(cp, 2) if cp is not None else None), cd
     # 3단계 붙이기
     snap = load(con, 'etf', 'latest')
-    rc = race.race(listed, now, upto_days=30, extra=[RACE_CHECK['c']])
+    rc, race_bad = race_or_empty(listed, now)
     for x in listed:
         x['flow'] = flow_view(con, x['c'], x['ld'])
         x['etf'] = etf_view(snap, x['c'])
@@ -674,7 +687,7 @@ def main():
         'asof': datetime.now().isoformat(timespec='seconds'), 'price_date': asof, 'today': TODAY.isoformat(),
         'special_rank': SPECIAL_RANK,
         'listed': listed, 'pipeline': pipeline, 'calendar': calendar, 'changes': build_changes(con),
-        'sectors': build_sectors(listed), 'unlocks': unlocks, 'target': tstat, 'race_check': race_check, 'etf_asof': (snap or {}).get('asof'),
+        'sectors': build_sectors(listed), 'unlocks': unlocks, 'target': tstat, 'race_check': race_check, 'race_err': race_bad, 'etf_asof': (snap or {}).get('asof'),
         'index_ref': race.index_ref(), 'index_chg': idx_chg,
         'stats': {'n': len(listed), 'ret_med': med([x['ret'] for x in listed]), 'fret_med': med([x['fret'] for x in listed]),
                   'up': sum(1 for x in listed if x['ret'] is not None and x['ret'] > 0),
@@ -689,7 +702,8 @@ def main():
     print(f'ipo.json: 상장 1년 {len(listed)} · 파이프라인 {len(pipeline)} · 일정 {len(data["calendar"])} · 바뀐 것 {len(data["changes"])}'
           f' · 주관사 식 {data["stats"]["with_formula"]}/{len(listed)} · 수요예측 {data["stats"]["with_book"]}/{len(listed)}'
           f' · 목표 시총 {tstat["n"]}/{len(listed)} (추정 회사 {tstat["a_n"]}곳 달성률 중앙값 {tstat["a_med"]})')
+    return PARTIAL if race_bad else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

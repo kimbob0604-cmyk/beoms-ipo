@@ -325,5 +325,34 @@ class ReviewRegressions(unittest.TestCase):
         self.assertNotIn('상장 예정 주식수(구주매출이 두 번 더해진 것으로 보임)', g['unknown'])
 
 
+
+class RaceIsolationTest(unittest.TestCase):
+    """지수 특례 레이스 계산이 터져도 사이트는 올라가고, 실행 결과는 실패로 남는다 (2026-12-14~25 사이트 전체가 멈춘 일)"""
+
+    def test_error_gives_empty_and_flag(self):
+        import contextlib
+        import io
+        from unittest import mock
+        with mock.patch.object(build.race, 'race', side_effect=OverflowError('date value out of range')), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(build.race_or_empty([], {}), ({}, True))
+        self.assertIn('OverflowError', out.getvalue())
+        with mock.patch.object(build.race, 'race', return_value={'000000': {'rank': 1}}):
+            self.assertEqual(build.race_or_empty([], {}), ({'000000': {'rank': 1}}, False))
+
+    def daily(self, build_code):
+        from unittest import mock
+
+        import run_daily
+        ran = []
+        with mock.patch.object(run_daily, 'run', side_effect=lambda *a: ran.append(a[0]) or (build_code if a[0] == 'build.py' else 0)), \
+                mock.patch.object(run_daily.sys, 'argv', ['run_daily.py', '--build']):
+            return run_daily.main(), ran
+
+    def test_run_daily(self):
+        self.assertEqual(self.daily(0), (0, ['build.py', 'build_extra.py', 'alert.py', 'publish.py']))
+        self.assertEqual(self.daily(3), (1, ['build.py', 'build_extra.py', 'alert.py', 'publish.py']))   # 배포는 하고 실패로 끝남
+        self.assertEqual(self.daily(1), (1, ['build.py']))                                               # 다른 오류는 배포하지 않음
+
 if __name__ == '__main__':
     unittest.main()

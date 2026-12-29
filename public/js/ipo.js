@@ -187,7 +187,7 @@
     const head = '<th>종목</th><th>지수</th><th class="num">경과</th><th class="num">일평균 시총</th><th class="num">순위 / 문턱</th><th class="num">유동시총(근사) / 필요</th><th class="num">편입일</th><th class="num">예상 유입</th><th>정기변경</th>';
     $('race').innerHTML = `<div class="card ipo-card"><h3>지수 신규상장 특례 레이스 <small>상장 30거래일 안 · 코스닥150 30위 · 코스피200 50위 · 유동시총 ≥ 문턱 종목 시총 × 0.5 · 편입일 = 15거래일 뒤 첫 분기 선물 만기 다음 거래일</small></h3>
       <div class="tbl-wrap"><table class="tbl ipo-tbl" data-nosort><thead><tr>${head}</tr></thead><tbody>
-      ${xs.map(x => `<tr data-c="${x.c}"><td class="name-cell">${nameOf(x)}</td><td><small>${U.esc(x.race.index)}</small></td>${raceCells(x.race)}</tr>`).join('') || '<tr><td class="muted">상장 30거래일 안 종목 없음</td></tr>'}
+      ${xs.map(x => `<tr data-c="${x.c}"><td class="name-cell">${nameOf(x)}</td><td><small>${U.esc(x.race.index)}</small></td>${raceCells(x.race)}</tr>`).join('') || `<tr><td class="muted">${data.race_err ? '이번 계산이 실패해 비어 있습니다. 다음 갱신에서 다시 계산합니다' : '상장 30거래일 안 종목 없음'}</td></tr>`}
       ${ck && ck.rank ? `<tr class="muted"><td>검증: ${U.esc(ck.n)} <small>${U.esc(ck.ld || '')}</small></td><td><small>${U.esc(ck.index)}</small></td>${raceCells(ck)}</tr>` : ''}
       </tbody></table></div>
       <p class="ipo-note">유동시총 = 일평균 시총 × (1 − 최대주주 등 지분, 신고서 공모 후). 거래소는 의무보유를 반영해 유동비율을 따로 매기므로 근사다.

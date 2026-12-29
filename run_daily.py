@@ -44,8 +44,10 @@ def main() -> int:
     net = wait_net() if '--build' not in sys.argv else True
     if '--build' not in sys.argv and net:
         bad |= run('collect.py') != 0          # 수집이 일부 실패해도 빌드는 한다(받아 둔 것으로)
-    if run('build.py') != 0:
+    rc = run('build.py')
+    if rc not in (0, 3):                        # 3 = 일부 칸만 비움. 배포까지 하고 끝은 실패로 남긴다
         return 1
+    bad |= rc == 3
     run('build_extra.py')                       # S7 보강 칸(테마·락업 뒤 편입·외국인 매집·클라이맥스) → extra.json. 실패해도 나머지는 계속
     if '--no-alert' not in sys.argv:
         run('alert.py')                         # 토큰이 없으면 아무것도 안 보낸다. 실패해도 배포는 한다
