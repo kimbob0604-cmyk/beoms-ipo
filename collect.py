@@ -31,11 +31,11 @@ YEAR_AGO = TODAY - timedelta(days=366)
 
 
 def log(*a):
-    print(datetime.now().strftime('%H:%M:%S'), *a, flush=True)
+    print(datetime.now().strftime('%H:%M:%S'), *(dart_ipo.mask(x) for x in a), flush=True)      # 오류 글에 든 키를 가린다
 
 
 def note(con, step, ok, n=0, msg=''):
-    con.execute('INSERT INTO collect_log VALUES (?,?,?,?,?)', (datetime.now().isoformat(timespec='seconds'), step, int(ok), n, msg[:500]))
+    con.execute('INSERT INTO collect_log VALUES (?,?,?,?,?)', (datetime.now().isoformat(timespec='seconds'), step, int(ok), n, dart_ipo.mask(msg)[:500]))
     con.commit()
 
 
