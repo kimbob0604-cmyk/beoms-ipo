@@ -169,6 +169,34 @@ class RequestRules(NoNet):
             self.call(s)
         self.assertNotIn(FAKE, str(e.exception))
 
+    def test_bot_token_not_printed_when_alert_fails(self):
+        """텔레그램 연결이 실패해도 토큰이 기록에 남지 않고, 못 보낸 것은 보낸 것으로 적지 않는다 (실제로 보내지 않음, 토큰은 지어낸 값)"""
+        import contextlib
+        import io
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import alert
+        tok = '12345678:' + 'A' * 35
+        con = sqlite3.connect(':memory:')
+        con.execute(alert.SCHEMA)
+        con.execute("INSERT INTO alert_sent VALUES ('init','','')")
+        err = requests.ConnectionError(f"Max retries exceeded with url: /bot{tok}/sendMessage (Caused by X)")
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            data = Path(d) / 'a.json'
+            data.write_text('{}')
+            with mock.patch.object(alert, 'DATA', data), mock.patch.object(alert, 'target', lambda: (tok, '1', True)), \
+                    mock.patch.object(alert, 'events', lambda *a: [('k', '글')]), \
+                    mock.patch.object(alert.db, 'connect', return_value=con), mock.patch.object(alert.sys, 'argv', ['alert.py']), \
+                    mock.patch.object(alert.requests, 'post', side_effect=err) as post:
+                self.assertEqual(alert.main(), 0)
+        self.assertEqual(post.call_count, 1)
+        self.assertNotIn('A' * 35, out.getvalue())
+        self.assertIn('k 실패: Max retries exceeded with url: /bot12345678:***/sendMessage', out.getvalue())
+        self.assertIsNone(con.execute("SELECT 1 FROM alert_sent WHERE key='k'").fetchone())
+
     def test_document_error_body(self):
         """원문 요청이 zip 대신 오류 XML 을 돌려줄 때 상태를 읽는다"""
         xml = '<?xml version="1.0"?><result><status>020</status><message>요청 제한</message></result>'.encode()

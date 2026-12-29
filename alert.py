@@ -26,6 +26,7 @@ from pathlib import Path
 
 import requests
 
+import dart_ipo
 import db
 
 ROOT = Path(__file__).resolve().parent
@@ -409,7 +410,7 @@ def main() -> int:
         try:
             send(t, tok, chat)
         except Exception as e:  # noqa: BLE001
-            print(f'  {k} 실패: {e}')
+            print(f'  {k} 실패: {dart_ipo.mask(e)}')          # 연결 실패 글에는 봇 토큰이 든 주소가 통째로 들어간다
             continue
         con.execute('INSERT OR REPLACE INTO alert_sent VALUES (?,?,?)', (k, datetime.now().isoformat(timespec='seconds'), t))
         con.commit()

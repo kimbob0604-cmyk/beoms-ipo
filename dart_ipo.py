@@ -87,8 +87,8 @@ class DartNoFile(DartError):
 
 
 def mask(s: str) -> str:
-    """글 속의 인증키를 가린다"""
-    return re.sub(r'(crtfc_key=)[^&\s)\'"]+', r'\1***', str(s))
+    """글 속의 DART 인증키와 텔레그램 봇 토큰을 가린다"""
+    return re.sub(r'(crtfc_key=|/bot\d{6,}:)[^&\s)\'"/]+', r'\1***', str(s))
 
 
 _state = {'last': 0.0, 'calls': 0, 'retries': 0, 'list_mismatch': 0, 'sleep': time.sleep}
