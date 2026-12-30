@@ -3,7 +3,7 @@
 - 세분 수급: 한국투자증권 Open API 종목별 투자자 매매동향(범스보드 collectors/kis.py 를 그대로 쓴다) — 상장일부터 매일,
   외국인·개인·기관 계와 기관 세부(금융투자·투신·사모·은행·보험·기타금융·연기금)·기타법인. 값은 순매수 거래대금(백만원).
   한 번 부르면 30거래일 — 상장일까지 거꾸로 채우고, 그 뒤로는 마지막으로 받은 날 이후만.
-- ETF 편입: KBJ 도커 DB prv_etf.holding(운용사 PDF, 389개 펀드, 2026-10-16 부터) — 종목을 담은 ETF·비중·금액(원)·처음 본 날.
+- ETF 편입: 범스보드 db/etf_shadow.db(운용사 PDF, 운용사 11곳, 2026-10-20 부터) — 종목을 담은 ETF·비중·금액(원)·처음 본 날.
   유사기업(신고서 최종 표)을 많이 담은 ETF 를 '편입 후보'로 같이 뽑는다(확률은 만들지 않는다).
 - KRX 종목기본정보: 정식 이름·약칭 → 종목코드 (신고서 유사기업 이름 '알에프에이치아이씨' → 218410 RFHIC). 하루 한 번 .cache/krx_base.json
 """
@@ -153,34 +153,61 @@ def collect_flow(con, targets: List[Dict], log=print) -> int:
     return n_rows
 
 
-# ---------- ETF 실제 편입 (KBJ) ----------
-def etf_snapshot(codes: List[str], peer_codes: Dict[str, List[str]], log=print) -> Optional[Dict]:
+# ---------- ETF 실제 편입 ----------
+ETF_DB = 'etf_shadow.db'        # 범스보드가 평일마다 운용사 11곳에서 받는 저장소
+ETF_BACK = 7                    # 가장 늦은 기준일보다 이만큼(달력일) 넘게 옛 PDF 는 지금 보유로 치지 않는다
+
+
+def etf_snapshot(codes: List[str], peer_codes: Dict[str, List[str]], prev: Optional[Dict] = None, log=print) -> Optional[Dict]:
     """{'asof', 'hold': {코드: [{f, n, t, wt, val, first}]}, 'peer': {코드: [{f, n, k, wsum}]}, 'first': {코드: 처음 본 날}}
-    KBJ 컨테이너가 없으면 None"""
-    import build_rebal as br                       # 범스보드: docker exec psql 래퍼(kbj·lit·kbj_ok)
-    if not br.kbj_ok():
-        log('  KBJ DB 없음 — ETF 편입 건너뜀')
-        return None
+    저장소가 없으면 None.
+
+    2026-12-26 까지는 KBJ 컨테이너를 읽었다. 컨테이너를 내린 뒤 매번 건너뛰어 12-21 값이 그대로 보였다(2026-12-30 고침).
+    같은 날(12-21)로 대조해 옛 61건의 비중이 모두 같았다. 운용사마다 PDF 가 하루씩 늦으므로 ETF 마다 가장 늦은 것을 쓴다.
+    저장소는 10-20 부터라, 그 전에 본 '처음 본 날'은 지난 결과(prev)에서 이어받는다."""
     allc = sorted(set(codes) | {p for v in peer_codes.values() for p in v})
     if not allc:
         return None
-    inn = ','.join(br.lit(c) for c in allc)
-    asof = br.kbj('select max(asof)::text a from prv_etf.holding')[0]['a']
-    # PDF 의 수량·금액은 설정 단위(CU) 1개 기준이라 펀드 전체가 아니다 → 보유액 = 비중 × 그 ETF 최근 순자산
-    rows = br.kbj(f"""select h.code, h.fund_id f, f.name n, coalesce(f.ticker,'') t, coalesce(h.wt,0)::float wt,
-          coalesce(h.wt,0)::float / 100 * coalesce(e.net_asset,0)::float val
-        from prv_etf.holding h join prv_etf.fund f using (fund_id)
-        left join lateral (select net_asset from prv_etf.etf_daily d where d.code=f.ticker order by trade_date desc limit 1) e on true
-        where h.asof={br.lit(asof)} and h.code in ({inn})""")
-    first = {r['code']: r['a'] for r in br.kbj(f"""select code, min(asof)::text a from prv_etf.holding where code in ({','.join(br.lit(c) for c in codes)}) group by code""")} if codes else {}
-    ffirst = {(r['code'], r['f']): r['a'] for r in br.kbj(f"""select code, fund_id f, min(asof)::text a from prv_etf.holding
-        where code in ({','.join(br.lit(c) for c in codes)}) group by code, fund_id""")} if codes else {}
+    if not (dash.DASH_DB / ETF_DB).exists():
+        log(f'  ETF 저장소({ETF_DB}) 없음 — ETF 편입 건너뜀')
+        return None
+    q = ','.join('?' * len(allc))
+    con = dash.read_db(ETF_DB)
+    try:
+        asof = con.execute('SELECT max(basis_date) FROM holding').fetchone()[0]
+        if not asof:
+            log('  ETF 저장소가 비어 있음 — ETF 편입 건너뜀')
+            return None
+        lo = (date.fromisoformat(asof) - timedelta(days=ETF_BACK)).isoformat()
+        # PDF 의 수량·금액은 설정 단위(CU) 1개 기준이라 펀드 전체가 아니다 → 보유액 = 비중 × 그 ETF 최근 순자산
+        # (KRX 는 가장 최근 거래일의 순자산을 다음 날 아침까지 0 으로 준다 → 0 은 건너뛴다)
+        rows = [dict(r) for r in con.execute(f"""
+            WITH last AS (SELECT fund_id, max(basis_date) d FROM holding WHERE basis_date>=? GROUP BY fund_id)
+            SELECT h.stock_code code, h.fund_id f, f.name n, coalesce(f.ticker,'') t, coalesce(h.weight_pct,0) wt,
+                   coalesce(h.weight_pct,0) / 100.0 * coalesce((SELECT net_assets FROM etf_daily e
+                       WHERE e.ticker=f.ticker AND e.net_assets>0 ORDER BY trade_date DESC LIMIT 1), 0) val
+            FROM last JOIN holding h ON h.fund_id=last.fund_id AND h.basis_date=last.d JOIN fund f ON f.fund_id=h.fund_id
+            WHERE h.stock_code IN ({q})""", (lo, *allc))]
+        qc = ','.join('?' * len(codes))
+        seen = con.execute(f'SELECT stock_code, fund_id, min(basis_date) FROM holding WHERE stock_code IN ({qc}) '
+                           'GROUP BY stock_code, fund_id', tuple(codes)).fetchall() if codes else []
+    finally:
+        con.close()
+    first, ffirst = dict((prev or {}).get('first') or {}), {}
+    for c, hs in ((prev or {}).get('hold') or {}).items():
+        ffirst.update({(c, h['t']): h['first'] for h in hs if h.get('first')})
+    tick = {r['f']: r['t'] for r in rows}
+    for c, f, d in seen:
+        first[c] = min(d, first.get(c) or d)
+        if f in tick:
+            ffirst[c, tick[f]] = min(d, ffirst.get((c, tick[f])) or d)
+    first = {c: d for c, d in first.items() if c in set(codes)}
     by = {}
     for r in rows:
         by.setdefault(r['code'], []).append(r)
     hold = {}
     for c in codes:
-        hold[c] = sorted(({'f': r['f'], 'n': r['n'], 't': r['t'], 'wt': float(r['wt']), 'val': float(r['val']), 'first': ffirst.get((c, r['f']))}
+        hold[c] = sorted(({'f': r['f'], 'n': r['n'], 't': r['t'], 'wt': float(r['wt']), 'val': float(r['val']), 'first': ffirst.get((c, r['t']))}
                           for r in by.get(c, [])), key=lambda x: -x['val'])
     peer = {}
     for c, ps in peer_codes.items():

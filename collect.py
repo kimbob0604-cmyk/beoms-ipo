@@ -368,7 +368,7 @@ def collect_flow(con):
 
 
 def collect_etf(con):
-    """3단계: ETF 실제 편입(KBJ) + 유사기업을 담은 ETF(편입 후보)"""
+    """3단계: ETF 실제 편입(운용사 PDF) + 유사기업을 담은 ETF(편입 후보)"""
     ls, names = listed_codes(con)
     peer_codes = {}
     for x in ls:
@@ -376,7 +376,8 @@ def collect_etf(con):
         pe = (json.loads(f['data']).get('peers') or {}) if f else {}
         cs = [flows.peer_code(n, names) for n in pe.get('names') or []]
         peer_codes[x['c']] = [c for c in cs if c]
-    snap = flows.etf_snapshot([x['c'] for x in ls], peer_codes, log=log)
+    old = con.execute("SELECT data FROM kind_detail WHERE kind='etf' AND key='latest'").fetchone()
+    snap = flows.etf_snapshot([x['c'] for x in ls], peer_codes, json.loads(old['data']) if old else None, log=log)
     if snap:
         snap['peer_codes'] = peer_codes
         con.execute('INSERT OR REPLACE INTO kind_detail VALUES (?,?,?,?)', ('etf', 'latest', json.dumps(snap, ensure_ascii=False),
@@ -385,6 +386,8 @@ def collect_etf(con):
         held = sum(1 for v in snap['hold'].values() if v)
         log(f"ETF 편입 {snap['asof']}: 담긴 종목 {held}/{len(ls)} · 유사기업 이름→코드 {sum(len(v) for v in peer_codes.values())}개")
         note(con, 'etf', True, held)
+    else:
+        note(con, 'etf', False, 0, 'ETF 저장소를 못 읽음 — 화면은 지난 값')
 
 
 # ---------- 5단계: 사후 통계 표본 넓히기 ----------

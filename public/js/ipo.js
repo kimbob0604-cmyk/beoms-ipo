@@ -212,9 +212,12 @@
     $('unlock').querySelector('tbody').onclick = e => { const tr = e.target.closest('tr[data-c]'); if (tr && !e.target.closest('a')) location.href = `listed.html?s=${tr.dataset.c}`; };
   }
 
+  // 연휴를 빼고도 오래된 값이면 그렇다고 적는다 (원천이 끊겨 열흘 가까이 옛 값이 최신처럼 보인 적이 있다)
+  const etfAsof = d => !d ? '' : U.esc(d) + (dday(data.today, d) > 7 ? ` <span class="ipo-k bad">${dday(data.today, d)}일 전 자료</span>` : '');
+
   function renderEtf() {
     const xs = data.listed.filter(x => x.etf && (x.etf.n || x.etf.peer.length)).sort((a, b) => (b.etf.val || 0) - (a.etf.val || 0) || b.etf.peer.length - a.etf.peer.length);
-    $('etf').innerHTML = `<div class="card ipo-card"><h3>ETF 편입 <small>KBJ 운용사 PDF ${U.esc(data.etf_asof || '')} · 처음 본 날은 2026-10-16 부터 쌓인 자료 기준 · 후보 = 신고서 유사기업을 2곳 넘게 담은 ETF(확률 아님)</small></h3>
+    $('etf').innerHTML = `<div class="card ipo-card"><h3>ETF 편입 <small>운용사 PDF ${etfAsof(data.etf_asof)} · 처음 본 날은 2026-10-16 부터 쌓인 자료 기준 · 후보 = 신고서 유사기업을 2곳 넘게 담은 ETF(확률 아님)</small></h3>
       <div class="tbl-wrap"><table class="tbl ipo-tbl" data-nosort><thead><tr><th>종목</th><th class="num">담은 ETF</th><th class="num">보유 금액</th><th class="num">처음 본 날</th><th>담은 ETF (비중)</th><th>유사기업을 담은 ETF (유사기업 수)</th></tr></thead>
       <tbody>${xs.map(x => `<tr data-c="${x.c}"><td class="name-cell">${nameOf(x)}</td><td class="num">${x.etf.n || '<span class="muted">0</span>'}</td><td class="num">${x.etf.n ? U.eok(x.etf.val) : '–'}</td>
         <td class="num">${md(x.etf.first)}</td><td><small>${x.etf.top.slice(0, 3).map(h => `${U.esc(h.n)} ${h.wt.toFixed(2)}%`).join(' · ') || '–'}</small></td>
@@ -259,7 +262,7 @@
       out.push(`<h4>상장 후 누적 순매수 <small>억원 · KIS</small></h4>${flowChart(x.flow, unl)}
         <div class="ipo-eq">${[['trust', '투신'], ['pef', '사모'], ['pension', '연기금'], ['sec', '금융투자'], ['ins', '보험'], ['bank', '은행'], ['corp', '기타법인']].map(([k, l]) => `${l} ${eokS(x.flow.cum[k])}`).join(' · ')}</div>`);
     } else out.push('<h4>상장 후 누적 순매수</h4><p class="ipo-note">아직 수급 자료 없음 — KIS 는 15:40 뒤에 열려 저녁 회차(18:30·21:20)에 채운다.</p>');
-    if (x.etf) out.push(`<h4>ETF <small>KBJ 운용사 PDF ${U.esc(x.etf.asof)}</small></h4>
+    if (x.etf) out.push(`<h4>ETF <small>운용사 PDF ${U.esc(x.etf.asof)}</small></h4>
       <div class="ipo-eq">${x.etf.n ? `담은 ETF ${x.etf.n}개 · 보유 ${U.eok(x.etf.val)} · 처음 본 날 ${md(x.etf.first)}<br>${x.etf.top.map(h => `${U.esc(h.n)} ${h.wt.toFixed(2)}% (${U.eok(h.val)})`).join(' · ')}` : '아직 담은 ETF 없음'}
       ${x.etf.peer.length ? `<br><span class="muted">유사기업(${x.etf.peer_n}곳)을 담은 ETF:</span> ${x.etf.peer.map(p => `${p.held ? '<b>✓</b> ' : ''}${U.esc(p.n)} ${p.k}곳`).join(' · ')}` : ''}</div>`);
     return out.join('');
