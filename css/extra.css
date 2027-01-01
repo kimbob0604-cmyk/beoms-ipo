@@ -1,0 +1,5 @@
+/* 수급·편입 탭 보강 칸(테마·락업 뒤 편입·외국인 매집·매수 클라이맥스) 전용 — 공용은 app.css·ipo.css */
+.x-tbl td, .x-tbl th { vertical-align: top; }
+.x-tbl td small { line-height: 1.5; }
+#x-theme td:nth-child(5), #x-theme td:nth-child(6) { max-width: 420px; line-height: 1.7; }
+#x-theme .tbl-wrap, #x-lock .tbl-wrap, #x-foreign .tbl-wrap, #x-climax .tbl-wrap { max-height: 560px; overflow: auto; }
